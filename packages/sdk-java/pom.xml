@@ -16,7 +16,7 @@
 
   <groupId>dev.formfeed</groupId>
   <artifactId>formfeed</artifactId>
-  <version>0.3.32</version>
+  <version>0.3.33</version>
   <packaging>jar</packaging>
 
   <name>Formfeed</name>
@@ -275,6 +275,8 @@
               <publishingServerId>central</publishingServerId>
               <autoPublish>true</autoPublish>
               <waitUntil>published</waitUntil>
+              <!-- seconds; the default, 1800, can be less than a first publish takes -->
+              <waitMaxTime>3000</waitMaxTime>
             </configuration>
           </plugin>
         </plugins>
