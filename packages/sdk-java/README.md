@@ -11,14 +11,14 @@ Maven:
 <dependency>
   <groupId>dev.formfeed</groupId>
   <artifactId>formfeed</artifactId>
-  <version>0.3.33</version>
+  <version>0.3.34</version>
 </dependency>
 ```
 
 Gradle:
 
 ```kotlin
-implementation("dev.formfeed:formfeed:0.3.33")
+implementation("dev.formfeed:formfeed:0.3.34")
 ```
 
 ## Render a document
