@@ -17,8 +17,8 @@ import {
 
 /**
  * The template sandbox's runtime (plan 27 §5.1): the one function the isolate and the frame call,
- * and the in-process runner, which runs the same code where no sandbox is (tests, the CLI's
- * neighbours, `ENGINE_SANDBOX=process`). It never throws: a failure comes back as data.
+ * and the in-process runner, which runs the same code where no sandbox is (tests, which compare the
+ * two). It never throws: a failure comes back as data.
  */
 export async function runSandbox(
   request: SandboxRequest,

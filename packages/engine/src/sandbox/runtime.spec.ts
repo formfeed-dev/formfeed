@@ -17,8 +17,7 @@ import { runSandbox } from '../lib/sandbox/run';
  * The template sandbox's runtime as the isolate and the editor's frame load it (plan 27 §5.1, step
  * 2), run here in a realm of its own that has nothing but the language: no Node, no browser, no
  * `TextEncoder`, `atob` or timers, as a bare V8 isolate. It must answer every request exactly as
- * the same code does in process, which is what the hosts fall back to (`ENGINE_SANDBOX=process`).
- * The render-worker's `engine-sandbox.spec.ts` does the same with the real isolate over every
+ * the same code does in process. The render-worker's `engine-sandbox.spec.ts` does the same with the real isolate over every
  * example of the site.
  */
 
