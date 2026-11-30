@@ -25,7 +25,7 @@ namespace Formfeed;
 public sealed class FormfeedClient : IDisposable
 {
     /// <summary>The release of this SDK, which every Formfeed package shares.</summary>
-    public const string Version = "0.3.34";
+    public const string Version = "0.3.35";
 
     private readonly Transport transport;
 
