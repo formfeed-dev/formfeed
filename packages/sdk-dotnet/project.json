@@ -10,6 +10,8 @@
       "inputs": [
         "{projectRoot}/src/**/*",
         "{projectRoot}/tests/**/*",
+        "{projectRoot}/README.md",
+        "{projectRoot}/icon.png",
         "{projectRoot}/Formfeed.slnx",
         "{projectRoot}/Directory.Build.props",
         "{projectRoot}/global.json",
