@@ -13,6 +13,7 @@ for generating PDFs and images from templates. Documentation lives at
 | [`github.com/formfeed-dev/formfeed-go`](packages/sdk-go) | [pkg.go.dev](https://pkg.go.dev/github.com/formfeed-dev/formfeed-go)         | Go client on the standard library alone, `context.Context` first, a `net/http` webhook handler                                                                                                                                         |
 | [`formfeed`](packages/sdk-ruby)                          | [RubyGems](https://rubygems.org/gems/formfeed)                               | Ruby client on the standard library alone, Ruby 3.3 and newer                                                                                                                                                                          |
 | [`dev.formfeed:formfeed`](packages/sdk-java)             | [Maven Central](https://central.sonatype.com/artifact/dev.formfeed/formfeed) | Java client for Java 11 and newer, over the JDK's HTTP client with Jackson                                                                                                                                                             |
+| [`Formfeed`](packages/sdk-dotnet)                        | [NuGet](https://www.nuget.org/packages/Formfeed)                             | .NET client for .NET 10, .NET 8 and 9 and .NET Framework, async over an `HttpClient` of its own or yours                                                                                                                               |
 | [`formfeed`](packages/cli)                               | [npm](https://www.npmjs.com/package/formfeed)                                | CLI: templates as files, offline preview and validation, renders through the API                                                                                                                                                       |
 | [`@formfeed/engine`](packages/engine)                    | [npm](https://www.npmjs.com/package/@formfeed/engine)                        | The template engine (Jinja2, Liquid, Handlebars) the API and the editor use                                                                                                                                                            |
 | [`@formfeed/devkit`](packages/devkit)                    | [npm](https://www.npmjs.com/package/@formfeed/devkit)                        | Template folders, project config and local rendering                                                                                                                                                                                   |
@@ -27,7 +28,10 @@ Every npm package is built and published from this repository by
 [trusted publishing](https://guides.rubygems.org/trusted-publishing/), so each release can be traced
 to the commit and workflow run it came from. The Java package goes to Maven Central from the same
 workflow, signed with the project's GPG key and uploaded to the Central Portal, which has no trusted
-publishing. Packagist reads the PHP packages from repositories of their
+publishing. The .NET package goes to NuGet by
+[trusted publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing) without a
+stored key, with Source Link to the commit it was built from. Packagist reads the PHP packages from
+repositories of their
 own, [formfeed-php](https://github.com/formfeed-dev/formfeed-php) and
 [formfeed-laravel](https://github.com/formfeed-dev/formfeed-laravel), which are tagged with every
 release. The Go module lives in a repository of its own as well,
