@@ -6,7 +6,12 @@ import {
   renderVersion,
 } from './assemble';
 import { defaultHelpers } from './helpers';
-import { flowDocument, pagedDocument, pageNumberSpans } from './preview';
+import {
+  flowDocument,
+  pagedDocument,
+  pageNumberSpans,
+  stillDocument,
+} from './preview';
 import { inferSchema, schemaPaths } from './schema';
 import type { RenderContext } from './types';
 
@@ -342,6 +347,45 @@ describe('paged preview document', () => {
     );
     expect(flow).toContain(
       'style="position:absolute;bottom:0;left:0;width:100%;box-sizing:border-box;padding:0 10mm;"><div>f</div>',
+    );
+  });
+
+  it('makes a still of the flow preview: the same sheet and its header and footer, no pane, no script', () => {
+    const draft = {
+      document: assembleDocument({ html: '<p>x</p>', mode: 'preview' }),
+      headerHtml: '<div>h</div>',
+      footerHtml:
+        '<span class="pageNumber"></span>/<span class="totalPages"></span>',
+      settings: {
+        paper: { format: 'A5' },
+        margin: { top: '20mm', right: '18mm', bottom: '22mm', left: '18mm' },
+      },
+      kind: 'pdf' as const,
+    };
+    const still = stillDocument(draft);
+    const flow = flowDocument(draft);
+    const sheet =
+      'body.formfeed-preview { position: relative; box-sizing: border-box; width: 148mm; min-height: 210mm; background: #fff; padding: 20mm 18mm 22mm 18mm; margin: ';
+    expect(still).toContain(`${sheet}0; }`);
+    expect(flow).toContain(`${sheet}24px auto;`);
+    expect(still).not.toContain('<script');
+    expect(still).not.toContain('#e5e7eb');
+    const body = (doc: string) =>
+      doc.slice(doc.indexOf('<body class="formfeed-body'));
+    expect(body(still)).toBe(body(flow));
+    expect(body(still)).toContain('>1</span>/<span class="totalPages">1<');
+
+    const image = stillDocument({
+      document: assembleDocument({
+        html: '<p>x</p>',
+        kind: 'image',
+        mode: 'preview',
+      }),
+      settings: {},
+      kind: 'image',
+    });
+    expect(image).toContain(
+      'body.formfeed-preview { margin: 0; background: #fff; }',
     );
   });
 

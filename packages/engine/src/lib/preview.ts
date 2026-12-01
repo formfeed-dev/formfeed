@@ -107,7 +107,12 @@ document.addEventListener('click', function (event) {
  * Edit mode (plan 16 §3.3): the session runtime from `src/frame/text-edit.ts`. It goes before the
  * click-to-source script, so a click on editable text reaches it first and goes no further.
  */
-const textEditScript = `<script>${textEditRuntime.replace(/<\/script/gi, '<\\/script')}</script>`;
+const textEditScript = /* @__PURE__ */ inlineScript(textEditRuntime);
+
+/** A runtime as an inline script; pure, so a bundle that shows no editing leaves the runtime out. */
+function inlineScript(code: string): string {
+  return `<script>${code.replace(/<\/script/gi, '<\\/script')}</script>`;
+}
 
 /** Options of the flow and paged previews. */
 export interface PreviewOptions {
@@ -365,27 +370,68 @@ function flowChromeStyle(
   return `position:absolute;${which === 'header' ? 'top' : 'bottom'}:0;left:0;width:100%;box-sizing:border-box;padding:${padding};${height ? `height:${height};` : ''}`;
 }
 
+/** The page's box of the flow preview: its size and its margins, with header and footer in them. */
+function flowSheet(settings: RenderedDraft['settings']): string {
+  const margin = settings.margin ?? {};
+  const paper = paperOf(settings);
+  return `position: relative; box-sizing: border-box; width: ${paper.width}; min-height: ${paper.height}; background: #fff; padding: ${margin.top ?? '0'} ${margin.right ?? '0'} ${margin.bottom ?? '0'} ${margin.left ?? '0'};`;
+}
+
+/** How header and footer look where their template says nothing, as Chromium prints them. */
+const chromeText =
+  '.formfeed-chrome { color: #6b7280; font: 10px/1.3 system-ui, sans-serif; }';
+
+function flowChrome(draft: RenderedDraft): { header: string; footer: string } {
+  const { settings, kind, headerHtml, footerHtml } = draft;
+  const pdf = kind === 'pdf';
+  return {
+    header: headerHtml
+      ? `<div class="formfeed-chrome" data-ff-chrome="header" style="${pdf ? flowChromeStyle(settings, 'header') : `${chromeBoxStyle(settings, 'header')}margin-bottom:8px`}">${headerHtml}</div>`
+      : '',
+    footer: footerHtml
+      ? `<div class="formfeed-chrome" data-ff-chrome="footer" style="${pdf ? flowChromeStyle(settings, 'footer') : `${chromeBoxStyle(settings, 'footer')}margin-top:8px`}">${pageNumberSpans(footerHtml, '1', '1')}</div>`
+      : '',
+  };
+}
+
+/**
+ * The flow preview as a picture (plan 38): the sheet from edge to edge, without the pane around it and
+ * without a script of ours, for a host that shows it in a frame which runs none.
+ */
+export function stillDocument(draft: RenderedDraft): string {
+  const { header, footer } = flowChrome(draft);
+  const sheet =
+    draft.kind === 'pdf'
+      ? `body.formfeed-preview { ${flowSheet(draft.settings)} margin: 0; }`
+      : 'body.formfeed-preview { margin: 0; background: #fff; }';
+  return intoBody(
+    intoHead(
+      draft.document,
+      `<style data-formfeed="preview">
+html { background: #fff; overflow-x: hidden; }
+${sheet}
+${chromeText}
+</style>`,
+    ),
+    header,
+    footer,
+  );
+}
+
 export function flowDocument(
   draft: RenderedDraft,
   options: PreviewOptions = {},
 ): string {
-  const { settings, kind, headerHtml, footerHtml } = draft;
-  const margin = settings.margin ?? {};
-  const paper = paperOf(settings);
+  const { settings, kind } = draft;
   const pdf = kind === 'pdf';
   const chrome = pdf
     ? `<style data-formfeed="preview">
 html { background: #e5e7eb; }
-body.formfeed-preview { position: relative; box-sizing: border-box; width: ${paper.width}; min-height: ${paper.height}; margin: 24px auto; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.2), 0 8px 24px rgba(0,0,0,.08); padding: ${margin.top ?? '0'} ${margin.right ?? '0'} ${margin.bottom ?? '0'} ${margin.left ?? '0'}; }
-.formfeed-chrome { color: #6b7280; font: 10px/1.3 system-ui, sans-serif; }
+body.formfeed-preview { ${flowSheet(settings)} margin: 24px auto; box-shadow: 0 1px 3px rgba(0,0,0,.2), 0 8px 24px rgba(0,0,0,.08); }
+${chromeText}
 </style>`
     : `<style data-formfeed="preview">html { background: #e5e7eb; } body.formfeed-preview { margin: 24px auto; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.2); }</style>`;
-  const header = headerHtml
-    ? `<div class="formfeed-chrome" data-ff-chrome="header" style="${pdf ? flowChromeStyle(settings, 'header') : `${chromeBoxStyle(settings, 'header')}margin-bottom:8px`}">${headerHtml}</div>`
-    : '';
-  const footer = footerHtml
-    ? `<div class="formfeed-chrome" data-ff-chrome="footer" style="${pdf ? flowChromeStyle(settings, 'footer') : `${chromeBoxStyle(settings, 'footer')}margin-top:8px`}">${pageNumberSpans(footerHtml, '1', '1')}</div>`
-    : '';
+  const { header, footer } = flowChrome(draft);
   return intoBody(
     intoHead(
       draft.document,
