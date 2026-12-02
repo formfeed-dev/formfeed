@@ -12,6 +12,7 @@
 // frame without it says so instead of drawing.
 import { build } from 'esbuild';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -83,6 +84,74 @@ const leaveOut = (frame) => ({
     }));
   },
 });
+
+/**
+ * Paged.js's polyfill as text, for the pages frame. `pages.ts` imports it by its path in the package, which
+ * the package's exports leave out, so this plugin resolves it before anything else does.
+ */
+const pagedSource = {
+  name: 'pagedjs-source',
+  setup(b) {
+    b.onResolve(
+      { filter: /^pagedjs\/dist\/paged\.polyfill\.min\.js$/ },
+      () => ({
+        path: join(
+          workspace,
+          'node_modules/pagedjs/dist/paged.polyfill.min.js',
+        ),
+        namespace: 'pagedjs-source',
+      }),
+    );
+    b.onLoad({ filter: /.*/, namespace: 'pagedjs-source' }, async (args) => ({
+      contents: await readFile(args.path, 'utf8'),
+      loader: 'text',
+    }));
+  },
+};
+
+/**
+ * Every module of the pages frame counts as free of side effects, so that only what the paged document
+ * uses stays: `preview.ts` takes one constant from `assemble.ts`, whose imports would bring every engine,
+ * the helpers and bwip-js along (1.9 MB where Paged.js is 0.5).
+ */
+const pure = {
+  name: 'pure',
+  setup(b) {
+    b.onResolve({ filter: /.*/ }, async (args) => {
+      if (args.pluginData?.pure || args.kind === 'entry-point')
+        return undefined;
+      const result = await b.resolve(args.path, {
+        resolveDir: args.resolveDir,
+        kind: args.kind,
+        importer: args.importer,
+        pluginData: { pure: true },
+      });
+      if (result.errors.length > 0) return { errors: result.errors };
+      return { ...result, sideEffects: false };
+    });
+  },
+};
+
+/**
+ * The pages frame (`src/playground/pages.ts`): Paged.js and the editor's paged document, which lay out a
+ * document longer than its paper in pages. It holds no engine.
+ */
+export async function buildPagesRuntime({ minify = true } = {}) {
+  const result = await build({
+    entryPoints: [join(root, 'src/playground/pages.ts')],
+    bundle: true,
+    write: false,
+    format: 'iife',
+    platform: 'browser',
+    target: 'es2022',
+    minify,
+    legalComments: 'none',
+    logLevel: 'silent',
+    tsconfig: join(root, 'tsconfig.lib.json'),
+    plugins: [pagedSource, noNodeBuiltins, pure],
+  });
+  return result.outputFiles[0].text;
+}
 
 /** The frames of `src/playground/protocol.ts`, read from the module itself. */
 export async function playgroundFrames() {
@@ -178,4 +247,10 @@ if (
       `wrote ${file} (${Math.round(Buffer.byteLength(text) / 1024)} kB)`,
     );
   }
+  const pages = join(folder, 'engine-pages.html');
+  const text = playgroundDocument(await buildPagesRuntime());
+  writeFileSync(pages, text);
+  console.log(
+    `wrote ${pages} (${Math.round(Buffer.byteLength(text) / 1024)} kB)`,
+  );
 }

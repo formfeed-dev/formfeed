@@ -328,6 +328,37 @@ describe('paged preview document', () => {
     ).not.toContain('name="formfeed:document"');
   });
 
+  it('lays out bare pages for the playground, with a nonce on its own scripts and on no other', () => {
+    const draft = {
+      document: assembleDocument({ html: '<p>x</p><script>typed()</script>' }),
+      footerHtml: '<span class="pageNumber"></span>',
+      settings: {},
+      kind: 'pdf' as const,
+    };
+    const paged = pagedDocument(draft, {
+      pagedScriptUrl: 'formfeed:pagedjs',
+      bare: true,
+      nonce: 'n0nce_-',
+    });
+    const tags = paged.match(/<script\b[^>]*>/g) ?? [];
+    // the two guards, the config, Paged.js and the table runtime, and none of the editor's scripts
+    expect(tags.filter((tag) => tag.includes('nonce="n0nce_-"'))).toHaveLength(
+      5,
+    );
+    expect(tags.filter((tag) => !tag.includes('nonce='))).toEqual(['<script>']);
+    expect(paged).toContain(
+      '<script nonce="n0nce_-" src="formfeed:pagedjs"></script>',
+    );
+    // a nonce is letters and digits, and never the end of an attribute
+    expect(() =>
+      pagedDocument(draft, {
+        pagedScriptUrl: 'formfeed:pagedjs',
+        bare: true,
+        nonce: '" onload="x',
+      }),
+    ).toThrow();
+  });
+
   it('puts the flow preview header and footer into the page margins, from the page edges', () => {
     const document = assembleDocument({ html: '<p>x</p>' });
     const flow = flowDocument({

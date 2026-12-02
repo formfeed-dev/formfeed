@@ -5,3 +5,10 @@ declare module 'tailwindcss/index.css' {
   const text: string;
   export default text;
 }
+
+// Paged.js's polyfill as text, which `build-playground.mjs` puts into the pages frame (`pages.ts`). The import
+// names the package, so that the public repository's export finds it and installs it for that build.
+declare module 'pagedjs/dist/paged.polyfill.min.js' {
+  const text: string;
+  export default text;
+}

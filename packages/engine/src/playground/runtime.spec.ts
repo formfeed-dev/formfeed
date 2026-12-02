@@ -242,6 +242,53 @@ describe("the playground's frame", () => {
         'barcodes are not part of this playground',
       );
   });
+
+  it('hands a long document over as a draft, which the pages frame lays out', async () => {
+    const answer = await connected().ask({ ...request(), paged: true });
+    if (!answer.ok || !answer.draft) throw new Error(JSON.stringify(answer));
+    expect(answer.draft.document).toBe(answer.document);
+    expect(answer.draft.document).toContain('Rechnung 2026-0042');
+    expect(answer.draft.footerHtml).toContain('Fennlor Studio GmbH');
+    expect(answer.draft.settings).toMatchObject({ paper: { format: 'A4' } });
+    // a document the page shows as it is comes without one
+    const shown = await connected().ask(request());
+    expect(shown).not.toHaveProperty('draft');
+  });
+});
+
+describe('the pages frame', () => {
+  let pages = '';
+  beforeAll(async () => {
+    const { buildPagesRuntime, playgroundDocument } =
+      (await import('../../scripts/build-playground.mjs')) as {
+        buildPagesRuntime(): Promise<string>;
+        playgroundDocument(runtime: string): string;
+      };
+    pages = playgroundDocument(await buildPagesRuntime());
+  }, 120_000);
+
+  it('is one document with Paged.js inline, no engine and nothing to fetch', () => {
+    expect(pages.match(/<\/script/gi)).toHaveLength(1);
+    expect(pages).not.toContain('<!--');
+    expect(pages.replace(scriptOf(pages), '')).not.toMatch(/\b(src|href)=/);
+    expect(pages).toContain('pagedjs_');
+    // the editor's scripts stand in it as text, since `bare` is chosen when it runs; the engines do not
+    for (const other of ['bwip', 'nunjucks', 'liquidjs', 'Handlebars'])
+      expect(pages, other).not.toContain(other);
+    // a visitor waits for it only once a document runs past its first page: 91 kB on 2026-12-02
+    expect(brotliCompressSync(pages).length / 1024).toBeLessThan(110);
+  });
+
+  it('says once that it is ready, to its parent', () => {
+    const { said } = frame(scriptOf(pages));
+    expect(said).toEqual([
+      {
+        type: 'formfeed:playground-ready',
+        protocol: PLAYGROUND_PROTOCOL,
+        compiles: true,
+      },
+    ]);
+  });
 });
 
 describe('the frames for the other examples', () => {

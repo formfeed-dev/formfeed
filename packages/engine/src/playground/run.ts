@@ -60,6 +60,25 @@ export async function runPlayground(
       'preview',
       extraCss ? { extraCss } : {},
     );
+    if (request.paged) {
+      // the pages frame lays it out; a chart has to be a picture before Paged.js clones it
+      const assembled =
+        features.charts && doc.document.includes('data-ff-chart')
+          ? await features.charts(doc.document)
+          : doc.document;
+      return {
+        id,
+        ok: true,
+        document: assembled,
+        ms: performance.now() - started,
+        draft: {
+          document: assembled,
+          headerHtml: doc.headerHtml,
+          footerHtml: doc.footerHtml,
+          settings: doc.settings as unknown as Record<string, unknown>,
+        },
+      };
+    }
     const still = stillDocument({
       document: doc.document,
       headerHtml: doc.headerHtml,

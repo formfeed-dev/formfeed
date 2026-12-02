@@ -11,7 +11,13 @@ import type { VersionSource } from '../lib/assemble';
  */
 
 /** The protocol's revision, which the frame names when it is ready; the page refuses another. */
-export const PLAYGROUND_PROTOCOL = 1;
+export const PLAYGROUND_PROTOCOL = 2;
+
+/**
+ * Where a paged document names Paged.js: the pages frame (`engine-pages`) puts the script itself in
+ * its place, because no frame of the playground loads anything.
+ */
+export const PAGED_SCRIPT = 'formfeed:pagedjs';
 
 /** The frame's word that it is ready, sent to its parent. */
 export interface PlaygroundReady {
@@ -38,6 +44,41 @@ export interface PlaygroundRequest {
     /** Over the engine's own limits; a page wants a template that does not end stopped soon. */
     limits?: { ms?: number; outputBytes?: number };
   };
+  /**
+   * The document as the engine assembles it, with its parts, for the pages frame to lay out in pages
+   * (`draft` of the answer), in place of the one sheet a page shows.
+   */
+  paged?: boolean;
+}
+
+/** What the pages frame lays out: the engine's assembled document and the parts around it. */
+export interface PlaygroundDraft {
+  document: string;
+  headerHtml?: string;
+  footerHtml?: string;
+  /** The template's settings as the engine merged them. */
+  settings: Record<string, unknown>;
+}
+
+/** A typeface the pages frame lays the document out in, as the page has it from the site. */
+export interface PlaygroundFont {
+  family: string;
+  weight: string;
+  range: string;
+  /** The optical size the face is fixed at, where the PDF has it so; else every size takes its own. */
+  opsz?: number;
+  data: ArrayBuffer;
+}
+
+/** What the page asks the pages frame. */
+export interface PagesRequest {
+  id: number;
+  draft: PlaygroundDraft;
+  /** The head of the document the page shows, put in once the pages stand. */
+  head: string;
+  fonts: PlaygroundFont[];
+  /** The paper in CSS pixels, which the pages are laid out in. */
+  sheet: { width: number; height: number };
 }
 
 export interface PlaygroundError {
@@ -50,7 +91,13 @@ export interface PlaygroundError {
 }
 
 export type PlaygroundAnswer =
-  | { id: number; ok: true; document: string; ms: number }
+  | {
+      id: number;
+      ok: true;
+      document: string;
+      ms: number;
+      draft?: PlaygroundDraft;
+    }
   | { id: number; ok: false; error: PlaygroundError; ms: number };
 
 /** What a frame of the playground holds: one engine, and what its examples need beyond it. */

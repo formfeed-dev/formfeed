@@ -456,6 +456,17 @@ export function canvasDocument(draft: RenderedDraft): string {
 export interface PagedOptions extends PreviewOptions {
   /** URL of the Paged.js polyfill the frame can load. */
   pagedScriptUrl: string;
+  /**
+   * The pages alone, without what the editor adds to them (the overflow measure, the audit, editing,
+   * click-to-source, page navigation, zoom): the playground of formfeed.dev hands the laid-out pages on
+   * as a document that runs no script (plan 38).
+   */
+  bare?: boolean;
+  /**
+   * A nonce on every script it writes itself, for a frame whose policy runs no other: in the playground's
+   * pages frame a template's own scripts run no more than in the playground's other views.
+   */
+  nonce?: string;
 }
 
 /**
@@ -467,6 +478,12 @@ export function pagedDocument(
   options: PagedOptions,
 ): string {
   const { headerHtml, footerHtml, settings } = draft;
+  if (options.nonce !== undefined && !/^[A-Za-z0-9_-]+$/.test(options.nonce))
+    throw new Error('A nonce is letters, digits, "-" and "_"');
+  const open =
+    options.nonce === undefined
+      ? '<script'
+      : `<script nonce="${options.nonce}"`;
   const runningCss = `
 @page { ${headerHtml ? '@top-center { content: element(ffHeader); }' : ''} ${footerHtml ? '@bottom-center { content: element(ffFooter); }' : ''} }
 .ff-running-header { position: running(ffHeader); }
@@ -491,20 +508,20 @@ html { background: #e5e7eb; }
   // apitemplate.io's autofonts script links for every font-family it sees ("' 0' is not a valid
   // selector"). One such selector threw and left the whole paged preview blank; here it matches
   // nothing and says so in the console.
-  const selectorGuard = `<script>(function(){var q=DocumentFragment.prototype.querySelectorAll;DocumentFragment.prototype.querySelectorAll=function(s){try{return q.call(this,s);}catch(e){console.warn('formfeed paged preview: skipped a selector Paged.js could not use:',s);return q.call(this,':not(*)');}};})();</script>`;
+  const selectorGuard = `${open}>(function(){var q=DocumentFragment.prototype.querySelectorAll;DocumentFragment.prototype.querySelectorAll=function(s){try{return q.call(this,s);}catch(e){console.warn('formfeed paged preview: skipped a selector Paged.js could not use:',s);return q.call(this,':not(*)');}};})();</script>`;
   // Paged.js's base stylesheet sets `.pagedjs_pagebox * { box-sizing: border-box }`, which reaches the
   // template's own elements: an element with a width and a padding came out smaller than in the PDF,
   // where they keep the browser's content-box (and a template's `* { … }` rule could not win against
   // it). The stylesheet is rewritten as it is inserted, before any layout, so the rule keeps to
   // Paged.js's own boxes.
-  const boxSizingGuard = `<script>(function(){var rule='.pagedjs_pagebox *';var o=new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes.forEach(function(n){if(n.nodeName==='STYLE'&&n.textContent&&n.textContent.indexOf(rule)>=0){n.textContent=n.textContent.split(rule).join('.pagedjs_pagebox [class*="pagedjs_"]');o.disconnect();}});});});o.observe(document.documentElement,{childList:true,subtree:true});})();</script>`;
+  const boxSizingGuard = `${open}>(function(){var rule='.pagedjs_pagebox *';var o=new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes.forEach(function(n){if(n.nodeName==='STYLE'&&n.textContent&&n.textContent.indexOf(rule)>=0){n.textContent=n.textContent.split(rule).join('.pagedjs_pagebox [class*="pagedjs_"]');o.disconnect();}});});});o.observe(document.documentElement,{childList:true,subtree:true});})();</script>`;
   // Paged.js rebuilds a table that goes on to the next page without its head and lays out a footer
   // group where the markup has it; Chromium repeats both on every page, and it reads breaks and page
   // sizes only from the stylesheets (`frame/paged-print.ts`, after Paged.js's own script, because it
   // extends `Paged.Handler`). `before` runs while the document is still the template's and styled.
-  const tables = `<script data-formfeed="paged-print">${pagedPrintRuntime.replace(/<\/script/gi, '<\\/script')}</script>`;
-  const config = `<script>window.PagedConfig = { auto: true, before: function () { try { if (window.formfeedShowStyles) window.formfeedShowStyles(); } catch (e) {} try { if (window.formfeedMoveTableFeet) window.formfeedMoveTableFeet(); } catch (e) {} }, after: function (flow) { try { if (window.formfeedDrawCharts) window.formfeedDrawCharts(); } catch (e) {} try { if (window.formfeedFit) window.formfeedFit(); } catch (e) {} try { parent.postMessage({ type: 'formfeed:pages', pages: flow.total }, '*'); } catch (e) {} if (window.formfeedCheckOverflow) window.formfeedCheckOverflow(); if (window.formfeedRunAudit) window.formfeedRunAudit(flow.total); try { if (window.formfeedEditReady) window.formfeedEditReady(); } catch (e) {} } };</script>`;
-  const script = `<script src="${options.pagedScriptUrl}"></script>`;
+  const tables = `${open} data-formfeed="paged-print">${pagedPrintRuntime.replace(/<\/script/gi, '<\\/script')}</script>`;
+  const config = `${open}>window.PagedConfig = { auto: true, before: function () { try { if (window.formfeedShowStyles) window.formfeedShowStyles(); } catch (e) {} try { if (window.formfeedMoveTableFeet) window.formfeedMoveTableFeet(); } catch (e) {} }, after: function (flow) { try { if (window.formfeedDrawCharts) window.formfeedDrawCharts(); } catch (e) {} try { if (window.formfeedFit) window.formfeedFit(); } catch (e) {} try { parent.postMessage({ type: 'formfeed:pages', pages: flow.total }, '*'); } catch (e) {} if (window.formfeedCheckOverflow) window.formfeedCheckOverflow(); if (window.formfeedRunAudit) window.formfeedRunAudit(flow.total); try { if (window.formfeedEditReady) window.formfeedEditReady(); } catch (e) {} } };</script>`;
+  const script = `${open} src="${options.pagedScriptUrl}"></script>`;
   const header = headerHtml
     ? `<div class="ff-running-header">${pageNumberSpans(headerHtml, '<span class="ff-page-no"></span>', '<span class="ff-page-total"></span>')}</div>`
     : '';
@@ -514,7 +531,9 @@ html { background: #e5e7eb; }
   return intoBody(
     intoHead(
       draft.document,
-      `${documentMeta(options)}<style data-formfeed="paged">${runningCss}</style>${selectorGuard}${boxSizingGuard}${overflowScript('paged')}${options.audit ? auditScript('paged') : ''}${config}${script}${tables}${options.editing ? textEditScript : ''}${inspectScript}${pageNavScript}${zoomGestureScript}`,
+      options.bare
+        ? `${documentMeta(options)}<style data-formfeed="paged">${runningCss}</style>${selectorGuard}${boxSizingGuard}${config}${script}${tables}`
+        : `${documentMeta(options)}<style data-formfeed="paged">${runningCss}</style>${selectorGuard}${boxSizingGuard}${overflowScript('paged')}${options.audit ? auditScript('paged') : ''}${config}${script}${tables}${options.editing ? textEditScript : ''}${inspectScript}${pageNavScript}${zoomGestureScript}`,
     ),
     `${header}${footer}`,
   );
