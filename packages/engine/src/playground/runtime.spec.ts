@@ -3,8 +3,11 @@ import { brotliCompressSync } from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { VersionSource } from '../lib/assemble';
 import {
+  PLAYGROUND_FRAMES,
   PLAYGROUND_PROTOCOL,
+  playgroundFrameFor,
   type PlaygroundAnswer,
+  type PlaygroundFrame,
   type PlaygroundRequest,
 } from './protocol';
 import { runPlayground } from './run';
@@ -17,16 +20,32 @@ import { runPlayground } from './run';
 
 let document: string;
 let script: string;
+/** Every frame of `PLAYGROUND_FRAMES` as the site serves it, by its name. */
+const documents = new Map<string, string>();
+let built: Record<string, PlaygroundFrame>;
+
+const scriptOf = (text: string) =>
+  /<script>([\s\S]*)<\/script>/.exec(text)?.[1] ?? '';
 
 beforeAll(async () => {
-  const { buildPlaygroundRuntime, playgroundDocument } =
+  const { buildPlaygroundRuntime, playgroundDocument, playgroundFrames } =
     (await import('../../scripts/build-playground.mjs')) as {
-      buildPlaygroundRuntime(options?: { minify?: boolean }): Promise<string>;
+      buildPlaygroundRuntime(options?: {
+        minify?: boolean;
+        frame?: PlaygroundFrame;
+      }): Promise<string>;
       playgroundDocument(runtime: string): string;
+      playgroundFrames(): Promise<Record<string, PlaygroundFrame>>;
     };
-  document = playgroundDocument(await buildPlaygroundRuntime());
-  script = /<script>([\s\S]*)<\/script>/.exec(document)?.[1] ?? '';
-}, 60_000);
+  built = await playgroundFrames();
+  for (const [name, frame] of Object.entries(built))
+    documents.set(
+      name,
+      playgroundDocument(await buildPlaygroundRuntime({ frame })),
+    );
+  document = documents.get('jinja2') ?? '';
+  script = scriptOf(document);
+}, 180_000);
 
 class Port {
   onmessage: ((event: { data: unknown }) => void) | null = null;
@@ -45,12 +64,12 @@ class Port {
 }
 
 /** The frame with its parent: what it said, and a way to send it a message from anywhere. */
-function frame() {
+function frame(code = script) {
   const said: unknown[] = [];
   const listeners: Array<(event: unknown) => void> = [];
   const parent = { postMessage: (message: unknown) => said.push(message) };
   runInContext(
-    script,
+    code,
     createContext({
       parent,
       addEventListener: (type: string, listener: (event: unknown) => void) => {
@@ -75,8 +94,8 @@ function frame() {
   return { said, parent, send };
 }
 
-function connected(): Port {
-  const { send } = frame();
+function connected(code = script): Port {
+  const { send } = frame(code);
   const port = new Port();
   send({ type: 'formfeed:playground-port' }, [port]);
   return port;
@@ -222,5 +241,96 @@ describe("the playground's frame", () => {
       expect(answer.error.message).toContain(
         'barcodes are not part of this playground',
       );
+  });
+});
+
+describe('the frames for the other examples', () => {
+  const ask = (name: string, change: Partial<VersionSource>) =>
+    connected(scriptOf(documents.get(name) ?? '')).ask(request(change));
+
+  it('are the ones the protocol names, each with one engine', () => {
+    expect(built).toEqual(PLAYGROUND_FRAMES);
+    for (const [name, frame] of Object.entries(PLAYGROUND_FRAMES))
+      expect(playgroundFrameFor(frame), name).toBe(name);
+    expect(playgroundFrameFor({ engine: 'handlebars', charts: true })).toBe(
+      undefined,
+    );
+  });
+
+  // a visitor on a phone waits for this, measured on 2026-12-02
+  it.each([
+    ['jinja2', 130],
+    ['liquid', 130],
+    ['handlebars', 130],
+    ['jinja2-charts', 190],
+    ['liquid-tailwind', 190],
+    ['jinja2-barcodes', 310],
+    ['liquid-barcodes', 310],
+  ])('%s stays under %i kB on the wire', (name, limit) => {
+    const text = documents.get(name) ?? '';
+    expect(text.length).toBeGreaterThan(0);
+    expect(brotliCompressSync(text).length / 1024).toBeLessThan(limit);
+    // nothing of the editor's previews, the Word renderer or another engine's frame
+    for (const other of ['pagedjs_', 'formfeed:inspect', 'docx'])
+      expect(text, other).not.toContain(other);
+    expect(text.includes('bwip'), 'barcodes').toBe(name.includes('barcodes'));
+  });
+
+  it('render their engine, and refuse another', async () => {
+    const liquid = await ask('liquid', {
+      engine: 'liquid',
+      html: '<h1>Rechnung {{ invoice.number }}</h1>',
+      settings: {},
+    });
+    expect(liquid).toMatchObject({ ok: true });
+    if (liquid.ok) expect(liquid.document).toContain('Rechnung 2026-0042');
+    const handlebars = await ask('handlebars', {
+      engine: 'handlebars',
+      html: '<h1>Rechnung {{invoice.number}}</h1>',
+      settings: {},
+    });
+    expect(handlebars).toMatchObject({ ok: true });
+    if (handlebars.ok)
+      expect(handlebars.document).toContain('Rechnung 2026-0042');
+    const jinja2 = await ask('liquid', { settings: {} });
+    expect(jinja2).toMatchObject({ ok: false });
+  });
+
+  it('draw barcodes where they hold them', async () => {
+    const answer = await ask('jinja2-barcodes', {
+      html: `<img src="{{ barcode('4006381333931', { type: 'ean13' }) }}" alt="">`,
+      settings: {},
+    });
+    expect(answer).toMatchObject({ ok: true });
+    if (answer.ok) expect(answer.document).toContain('data:image/svg+xml');
+  });
+
+  it('compile Tailwind for a template that says so, where the PDF has it', async () => {
+    const answer = await ask('liquid-tailwind', {
+      engine: 'liquid',
+      html: '<p class="text-red-500 p-4">{{ invoice.number }}</p>',
+      css: 'p { margin: 0 }',
+      settings: { tailwind: true },
+    });
+    if (!answer.ok) throw new Error(JSON.stringify(answer));
+    expect(answer.document).toContain('.text-red-500');
+    expect(answer.document).toContain('<style data-formfeed="tailwind">');
+    // and only for one that does
+    const plain = await ask('liquid-tailwind', {
+      engine: 'liquid',
+      html: '<p class="text-red-500">x</p>',
+      settings: {},
+    });
+    if (plain.ok) expect(plain.document).not.toContain('.text-red-500');
+  });
+
+  it('leave a chart as it is where nothing can draw it', async () => {
+    // a realm without a page has no canvas; the browser check sees the picture
+    const answer = await ask('jinja2-charts', {
+      html: "{{ chart({ type: 'bar', data: { labels: ['a'], datasets: [{ data: [1] }] } }) }}",
+      settings: {},
+    });
+    expect(answer).toMatchObject({ ok: true });
+    if (answer.ok) expect(answer.document).toContain('data-ff-chart');
   });
 });

@@ -3,6 +3,7 @@
  * `nx run engine:playground` (`scripts/build-playground.mjs`) and never committed. It says once that it
  * is ready, takes the first port its parent hands it and no other, and answers requests on it.
  */
+import { features } from './features';
 import { PLAYGROUND_PROTOCOL, type PlaygroundRequest } from './protocol';
 import { runPlayground } from './run';
 
@@ -23,7 +24,7 @@ addEventListener('message', (event: MessageEvent) => {
     return;
   port = event.ports[0];
   port.onmessage = ({ data }: MessageEvent) =>
-    void runPlayground(data as PlaygroundRequest).then((answer) =>
+    void runPlayground(data as PlaygroundRequest, features).then((answer) =>
       port?.postMessage(answer),
     );
 });

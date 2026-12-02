@@ -1,13 +1,15 @@
-// Builds the playground's engine frame (plan 38) from `src/playground/entry.ts`: one HTML document with
-// the runtime inline, which the site serves under a policy of its own. It is built where it is used
-// (`landing:playground`, which the site's build and dev server depend on) and never committed.
+// Builds the playground's engine frames (plan 38) from `src/playground/entry.ts`: one HTML document per
+// frame of `PLAYGROUND_FRAMES` with the runtime inline, which the site serves under a policy of its own.
+// It is built where it is used (`landing:playground`, which the site's build and dev server depend on) and
+// never committed.
 //
 //   node packages/engine/scripts/build-playground.mjs [<output folder>]
 //
-// Without an argument it writes `dist/packages/engine/playground/engine-jinja2.html`.
+// Without an argument it writes `dist/packages/engine/playground/engine-<frame>.html`.
 //
-// One engine and no barcodes: of the three engines' 1.5 MB, bwip-js is 59 % and the invoice examples
-// need neither it nor Liquid nor Handlebars. A barcode in the template says so instead of drawing.
+// One engine a frame, and barcodes, charts or Tailwind only where its examples use them: of the three
+// engines' 1.5 MB, bwip-js is 59 %, and the invoice needs neither it nor Liquid nor Handlebars. A barcode in a
+// frame without it says so instead of drawing.
 import { build } from 'esbuild';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -21,8 +23,11 @@ export const defaultFolder = join(workspace, 'dist/packages/engine/playground');
 export const NO_BARCODES =
   'barcodes are not part of this playground; the editor and the API draw them';
 
-/** The engines left out, as the modules that register them name their exports. */
+/** The engines a frame leaves out, as the modules that register them name their exports. */
 const leftOut = {
+  './jinja2': `export const jinja2Engine = undefined;
+export const analyzeJinja2 = undefined;
+export const nunjucksBuiltinFilters = new Set();`,
   './liquid': `export const liquidEngine = undefined;
 export const analyzeLiquid = undefined;
 export const liquidBuiltinFilters = new Set();`,
@@ -30,11 +35,13 @@ export const liquidBuiltinFilters = new Set();`,
 export const analyzeHandlebars = undefined;`,
 };
 
-const leaveOut = {
+/** What a frame holds: its engine, and barcodes, charts and Tailwind where it says so. */
+const leaveOut = (frame) => ({
   name: 'leave-out',
   setup(b) {
-    b.onResolve({ filter: /^\.\/(liquid|handlebars)$/ }, (args) =>
-      /[\\/]engines[\\/]index\.ts$/.test(args.importer)
+    b.onResolve({ filter: /^\.\/(jinja2|liquid|handlebars)$/ }, (args) =>
+      /[\\/]engines[\\/]index\.ts$/.test(args.importer) &&
+      args.path !== `./${frame.engine}`
         ? { path: args.path, namespace: 'left-out' }
         : undefined,
     );
@@ -42,16 +49,56 @@ const leaveOut = {
       contents: leftOut[args.path],
       loader: 'js',
     }));
-    b.onResolve({ filter: /^bwip-js$/ }, (args) => ({
-      path: args.path,
-      namespace: 'no-barcodes',
-    }));
-    b.onLoad({ filter: /.*/, namespace: 'no-barcodes' }, () => ({
-      contents: `export function toSVG() { throw new Error(${JSON.stringify(NO_BARCODES)}); }`,
-      loader: 'js',
+    if (!frame.barcodes) {
+      b.onResolve({ filter: /^bwip-js$/ }, (args) => ({
+        path: args.path,
+        namespace: 'no-barcodes',
+      }));
+      b.onLoad({ filter: /.*/, namespace: 'no-barcodes' }, () => ({
+        contents: `export function toSVG() { throw new Error(${JSON.stringify(NO_BARCODES)}); }`,
+        loader: 'js',
+      }));
+    }
+    // the entry's features: Tailwind's compiler and Chart.js only in the frames that draw them
+    b.onResolve({ filter: /^\.\/features$/ }, (args) =>
+      /[\\/]playground[\\/]entry\.ts$/.test(args.importer)
+        ? { path: 'features', namespace: 'features' }
+        : undefined,
+    );
+    b.onLoad({ filter: /.*/, namespace: 'features' }, () => ({
+      contents: [
+        frame.tailwind && "import { compileTailwind } from './tailwind';",
+        frame.charts && "import { drawCharts } from './charts';",
+        `export const features = { ${[
+          frame.tailwind && 'tailwind: compileTailwind',
+          frame.charts && 'charts: drawCharts',
+        ]
+          .filter(Boolean)
+          .join(', ')} };`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      resolveDir: join(root, 'src/playground'),
+      loader: 'ts',
     }));
   },
-};
+});
+
+/** The frames of `src/playground/protocol.ts`, read from the module itself. */
+export async function playgroundFrames() {
+  const result = await build({
+    entryPoints: [join(root, 'src/playground/protocol.ts')],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'neutral',
+    logLevel: 'silent',
+  });
+  const module = await import(
+    `data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`
+  );
+  return module.PLAYGROUND_FRAMES;
+}
 
 /** The same rule as the template sandbox's: the engine stays free of Node's own modules. */
 const noNodeBuiltins = {
@@ -67,7 +114,10 @@ const noNodeBuiltins = {
   },
 };
 
-export async function buildPlaygroundRuntime({ minify = true } = {}) {
+export async function buildPlaygroundRuntime({
+  minify = true,
+  frame = { engine: 'jinja2' },
+} = {}) {
   const result = await build({
     entryPoints: [join(root, 'src/playground/entry.ts')],
     bundle: true,
@@ -79,7 +129,8 @@ export async function buildPlaygroundRuntime({ minify = true } = {}) {
     legalComments: 'none',
     logLevel: 'silent',
     tsconfig: join(root, 'tsconfig.lib.json'),
-    plugins: [leaveOut, noNodeBuiltins],
+    loader: { '.css': 'text' },
+    plugins: [leaveOut(frame), noNodeBuiltins],
   });
   return result.outputFiles[0].text;
 }
@@ -118,11 +169,13 @@ if (
     fileURLToPath(import.meta.url).toLowerCase()
 ) {
   const folder = resolve(process.argv[2] ?? defaultFolder);
-  const file = join(folder, 'engine-jinja2.html');
-  const text = playgroundDocument(await buildPlaygroundRuntime());
   mkdirSync(folder, { recursive: true });
-  writeFileSync(file, text);
-  console.log(
-    `wrote ${file} (${Math.round(Buffer.byteLength(text) / 1024)} kB)`,
-  );
+  for (const [name, frame] of Object.entries(await playgroundFrames())) {
+    const file = join(folder, `engine-${name}.html`);
+    const text = playgroundDocument(await buildPlaygroundRuntime({ frame }));
+    writeFileSync(file, text);
+    console.log(
+      `wrote ${file} (${Math.round(Buffer.byteLength(text) / 1024)} kB)`,
+    );
+  }
 }

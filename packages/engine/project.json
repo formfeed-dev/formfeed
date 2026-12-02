@@ -29,7 +29,7 @@
     "playground": {
       "executor": "nx:run-commands",
       "metadata": {
-        "description": "Bundles the playground's engine frame (src/playground/entry.ts, plan 38) into dist/packages/engine/playground/engine-jinja2.html. The site builds its own copy (landing:playground); never committed."
+        "description": "Bundles the playground's engine frames (src/playground/entry.ts, plan 38), one per PLAYGROUND_FRAMES entry, into dist/packages/engine/playground/engine-<frame>.html. The site builds its own copies (landing:playground); never committed."
       },
       "cache": false,
       "options": {
