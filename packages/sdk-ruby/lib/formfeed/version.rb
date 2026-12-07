@@ -2,5 +2,5 @@
 
 module Formfeed
   # The release of every Formfeed package (plan 34, decision 6); the tests hold it to the release's.
-  VERSION = "0.3.35"
+  VERSION = "0.3.36"
 end
