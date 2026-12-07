@@ -34,6 +34,7 @@ const expected = [
   'render',
   'save_template',
   'split_pdf',
+  'url_to_pdf',
   'validate_einvoice',
   'validate_template',
 ];
@@ -66,6 +67,13 @@ if (
     ?.path
 )
   throw new Error('markdown_to_pdf over stdio has no path parameter');
+// the address check is bundled too (plan 40): a page on this machine is refused before anything is sent
+const local = await client.callTool({
+  name: 'url_to_pdf',
+  arguments: { url: 'http://localhost:3000/invoice' },
+});
+if (!local.isError || !JSON.stringify(local.content).includes('convert_to_pdf'))
+  throw new Error(`url_to_pdf took a local address: ${JSON.stringify(local)}`);
 const result = await client.callTool({
   name: 'validate_template',
   arguments: {

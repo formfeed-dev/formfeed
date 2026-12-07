@@ -603,6 +603,29 @@ function fakeApi(seenKeys: string[] = []) {
         },
         201,
       );
+    // a picture of a web page (plan 40), served as the card's file
+    const page = call.body as { url?: string; output?: string } | undefined;
+    if (
+      call.path === '/v1/renders' &&
+      call.method === 'POST' &&
+      page?.url &&
+      page.output !== 'pdf'
+    )
+      return json(
+        {
+          id: 'rnd_page',
+          status: 'succeeded',
+          output: page.output,
+          download_url: 'https://cdn.test/o/card.png',
+          expires_at: '2026-10-21T00:00:00Z',
+          page_count: null,
+          units: 0,
+          environment: 'test',
+          template: null,
+          error: null,
+        },
+        201,
+      );
     // the files behind those links, as the CDN serves them
     if (url.host === 'cdn.test' && url.pathname === '/o/card.png')
       return new Response(PNG, { headers: { 'content-type': 'image/png' } });
@@ -671,7 +694,7 @@ const structured = (r: { structuredContent?: unknown }) =>
   r.structuredContent as Record<string, unknown>;
 
 describe('@formfeed/mcp', () => {
-  it('lists the eighteen tools with schemas', async () => {
+  it('lists the nineteen tools with schemas', async () => {
     const { client, close } = await connectedClient(fakeApi().fetchImpl);
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -691,6 +714,7 @@ describe('@formfeed/mcp', () => {
       'render',
       'save_template',
       'split_pdf',
+      'url_to_pdf',
       'validate_einvoice',
       'validate_template',
     ]);
@@ -745,10 +769,12 @@ describe('@formfeed/mcp', () => {
         properties: expect.any(Object),
       });
       expect(tool.title, tool.name).toBeTruthy();
+      // every tool acts on the workspace and the user's own files, but url_to_pdf, which fetches any
+      // public page it is given (plan 40, decision 2)
       expect(tool.annotations, tool.name).toMatchObject({
         readOnlyHint: expect.any(Boolean),
         destructiveHint: false,
-        openWorldHint: false,
+        openWorldHint: tool.name === 'url_to_pdf',
       });
     }
     expect(
@@ -766,7 +792,25 @@ describe('@formfeed/mcp', () => {
       'render',
       'save_template',
       'split_pdf',
+      'url_to_pdf',
     ]);
+    // one description of settings for the four tools that render (decision 4)
+    for (const name of [
+      'render',
+      'markdown_to_pdf',
+      'url_to_pdf',
+      'convert_to_pdf',
+    ])
+      expect(
+        (
+          tools.find((t) => t.name === name)?.inputSchema as {
+            properties: Record<string, { description?: string }>;
+          }
+        ).properties['settings']?.description,
+        name,
+      ).toMatch(
+        /^Render settings of the API, as https:\/\/docs\.formfeed\.dev\/templates\/settings lists them/,
+      );
     await close();
   });
 
@@ -949,6 +993,351 @@ describe('@formfeed/mcp', () => {
       rmSync(dir, { recursive: true, force: true });
       await local.close();
     }
+  });
+
+  it('prints an HTML file with Chromium, on the user machine with the files beside it (plan 40)', async () => {
+    const api = fakeApi();
+    const { client, close } = await connectedClient(api.fetchImpl);
+    const page = '<!doctype html><title>Offer</title><h1>Offer</h1>';
+    const sent = structured(
+      await client.callTool({
+        name: 'convert_to_pdf',
+        arguments: {
+          file_base64: Buffer.from(page).toString('base64'),
+          file_name: 'offer.html',
+          page_ranges: '1-2',
+          landscape: true,
+          settings: { margin: { top: '10mm' }, paper: { format: 'A5' } },
+        },
+      }),
+    );
+    expect(sent).toMatchObject({ id: 'rnd_1' });
+    expect(sent).not.toHaveProperty('notes');
+    // a render of the html source, not the converter: every plan, Chromium's print
+    expect(api.calls.at(-1)).toMatchObject({
+      method: 'POST',
+      path: '/v1/renders',
+    });
+    expect(api.calls.at(-1)?.body).toEqual({
+      html: page,
+      output: 'pdf',
+      // the named arguments over settings, key by key
+      settings: {
+        margin: { top: '10mm' },
+        paper: { format: 'A5', landscape: true },
+        pageRanges: '1-2',
+      },
+      filename: 'offer.pdf',
+      meta: { source: 'mcp' },
+    });
+
+    const calls = api.calls.length;
+    const sheets = await client.callTool({
+      name: 'convert_to_pdf',
+      arguments: {
+        file_base64: Buffer.from(page).toString('base64'),
+        file_name: 'offer.htm',
+        single_page_sheets: true,
+      },
+    });
+    expect(sheets.isError).toBe(true);
+    expect(JSON.stringify(sheets.content)).toMatch(
+      /single_page_sheets is for spreadsheets/,
+    );
+    const office = await client.callTool({
+      name: 'convert_to_pdf',
+      arguments: {
+        file_base64: 'eA==',
+        file_name: 'report.docx',
+        settings: { margin: { top: '1mm' } },
+      },
+    });
+    expect(JSON.stringify(office.content)).toMatch(
+      /settings apply to an HTML document/,
+    );
+    const fromRender = await client.callTool({
+      name: 'convert_to_pdf',
+      arguments: { render_id: 'rnd_docx', settings: { footer: null } },
+    });
+    expect(JSON.stringify(fromRender.content)).toMatch(
+      /settings apply to an HTML document/,
+    );
+    // the hosted server runs in a Worker, which reads UTF-8 alone
+    const latin1 = Buffer.concat([
+      Buffer.from('<p>Gr'),
+      Buffer.from([0xfc, 0xdf]),
+      Buffer.from('e</p>'),
+    ]);
+    const greeting = await client.callTool({
+      name: 'convert_to_pdf',
+      arguments: {
+        file_base64: latin1.toString('base64'),
+        file_name: 'gruss.html',
+      },
+    });
+    expect(greeting.isError).toBe(true);
+    expect(JSON.stringify(greeting.content)).toMatch(
+      /gruss\.html is not UTF-8 and names no charset; save it as UTF-8/,
+    );
+    expect(api.calls.length).toBe(calls);
+    await close();
+
+    const local = await connectedClient(api.fetchImpl, true);
+    const dir = mkdtempSync(join(tmpdir(), 'formfeed-mcp-html-'));
+    try {
+      mkdirSync(join(dir, 'site', 'css'), { recursive: true });
+      writeFileSync(
+        join(dir, 'site', 'css', 'site.css'),
+        'h1 { background: url(../logo.png) }',
+      );
+      writeFileSync(
+        join(dir, 'site', 'logo.png'),
+        Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+      );
+      writeFileSync(join(dir, 'secret.png'), Buffer.from([0x89]));
+      writeFileSync(
+        join(dir, 'site', 'post.html'),
+        '<!doctype html><link rel="stylesheet" href="css/site.css"><h1>Post</h1><img src="seal.png" alt="">',
+      );
+      writeFileSync(
+        join(dir, 'site', 'note.html'),
+        '<p>Signed</p><img src="stamp.png" alt="">',
+      );
+      writeFileSync(join(dir, 'site', 'gruss.html'), latin1);
+      writeFileSync(
+        join(dir, 'site', 'escape.html'),
+        '<img src="../secret.png" alt="">',
+      );
+
+      const post = structured(
+        await local.client.callTool({
+          name: 'convert_to_pdf',
+          arguments: { path: join(dir, 'site', 'post.html') },
+        }),
+      );
+      const body = api.calls.at(-1)?.body as Record<string, unknown>;
+      expect(body).toMatchObject({
+        output: 'pdf',
+        filename: 'post.pdf',
+        meta: { source: 'mcp' },
+      });
+      expect(body).not.toHaveProperty('settings');
+      expect(body['html']).toContain('data:image/png;base64,iVBORw==');
+      expect(body['html']).not.toContain('css/site.css');
+      // a complete document does not reach the file library: a name with no file is a note
+      expect(post['notes']).toEqual([
+        expect.stringMatching(
+          /^seal\.png has no file beside the document, and a complete document does not reach the file library/,
+        ),
+      ]);
+
+      const note = structured(
+        await local.client.callTool({
+          name: 'convert_to_pdf',
+          arguments: { path: join(dir, 'site', 'note.html') },
+        }),
+      );
+      expect(note['notes']).toEqual([
+        expect.stringMatching(
+          /^stamp\.png has no file beside the document, so the render looks for it in the workspace's file library/,
+        ),
+      ]);
+
+      // the server on the user's machine reads the old charsets, and says that it guessed
+      const greeted = structured(
+        await local.client.callTool({
+          name: 'convert_to_pdf',
+          arguments: { path: join(dir, 'site', 'gruss.html') },
+        }),
+      );
+      expect((api.calls.at(-1)?.body as { html: string }).html).toBe(
+        '<p>Grüße</p>',
+      );
+      expect(greeted['notes']).toEqual([
+        expect.stringMatching(/was read as windows-1252/),
+      ]);
+
+      const before = api.calls.length;
+      const escaped = await local.client.callTool({
+        name: 'convert_to_pdf',
+        arguments: { path: join(dir, 'site', 'escape.html') },
+      });
+      expect(escaped.isError).toBe(true);
+      expect(JSON.stringify(escaped.content)).toMatch(
+        /lies outside the document's folder/,
+      );
+      expect(api.calls.length).toBe(before);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      await local.close();
+    }
+  });
+
+  it('prints a web page by its address after checking it as the API would (plan 40)', async () => {
+    const api = fakeApi();
+    const { client, close } = await connectedClient(api.fetchImpl);
+    const posted = () =>
+      api.calls
+        .filter((c) => c.path === '/v1/renders' && c.method === 'POST')
+        .at(-1)?.body;
+
+    const printed = structured(
+      await client.callTool({
+        name: 'url_to_pdf',
+        arguments: {
+          url: 'https://example.com/pricing',
+          paper: 'Letter',
+          wait_for_selector: '#plans',
+          settings: {
+            margin: { top: '12mm' },
+            paper: { format: 'A3', landscape: true },
+            footer: null,
+          },
+        },
+      }),
+    );
+    expect(printed).toMatchObject({
+      id: 'rnd_1',
+      download_url: 'https://cdn.test/o/x.pdf',
+    });
+    expect(posted()).toEqual({
+      url: 'https://example.com/pricing',
+      output: 'pdf',
+      settings: {
+        margin: { top: '12mm' },
+        // the named paper goes over settings.paper.format and keeps its landscape
+        paper: { format: 'Letter', landscape: true },
+        footer: null,
+        waitFor: { selector: '#plans' },
+      },
+      filename: 'pricing.pdf',
+      meta: { source: 'mcp' },
+    });
+
+    // a picture of the whole page, which comes back for the agent to look at
+    const shot = await client.callTool({
+      name: 'url_to_pdf',
+      arguments: {
+        url: 'https://example.com/card',
+        output: 'png',
+        full_page: true,
+      },
+    });
+    expect(posted()).toEqual({
+      url: 'https://example.com/card',
+      output: 'png',
+      settings: { image: { fullPage: true } },
+      filename: 'card.png',
+      meta: { source: 'mcp' },
+    });
+    expect(shot.content).toContainEqual({
+      type: 'image',
+      data: expect.any(String),
+      mimeType: 'image/png',
+    });
+
+    const before = api.calls.length;
+    for (const [url, words] of [
+      ['http://example.com/', /only https pages are rendered/],
+      ['https://user:secret@example.com/', /user name or password/],
+      ['ftp://example.com/page', /no web page/],
+      [
+        'https://localhost:3000/invoice',
+        /localhost is a local or private host, which the render service cannot reach; pass the page's HTML to render instead/,
+      ],
+    ] as const) {
+      const refused = await client.callTool({
+        name: 'url_to_pdf',
+        arguments: { url },
+      });
+      expect(refused.isError, url).toBe(true);
+      expect(JSON.stringify(refused.content), url).toMatch(words);
+    }
+    const sized = await client.callTool({
+      name: 'url_to_pdf',
+      arguments: { url: 'https://example.com/', output: 'jpg', paper: 'A4' },
+    });
+    expect(JSON.stringify(sized.content)).toMatch(
+      /paper and landscape are for a PDF/,
+    );
+    const whole = await client.callTool({
+      name: 'url_to_pdf',
+      arguments: { url: 'https://example.com/', full_page: true },
+    });
+    expect(JSON.stringify(whole.content)).toMatch(/full_page is for a picture/);
+    expect(api.calls.length).toBe(before);
+    await close();
+
+    // on the user's machine, the way to a page of its own is the HTML file
+    const local = await connectedClient(api.fetchImpl, true);
+    const mine = await local.client.callTool({
+      name: 'url_to_pdf',
+      arguments: { url: 'http://localhost:4321/invoice' },
+    });
+    expect(JSON.stringify(mine.content)).toMatch(
+      /save the page as HTML and pass its path to convert_to_pdf/,
+    );
+    expect(api.calls.length).toBe(before);
+    await local.close();
+  });
+
+  it('passes settings to render and markdown_to_pdf, the named arguments over them (plan 40)', async () => {
+    const api = fakeApi();
+    const { client, close } = await connectedClient(api.fetchImpl);
+    await client.callTool({
+      name: 'render',
+      arguments: {
+        template: 'invoice',
+        data: {},
+        locale: 'de-DE',
+        settings: { footer: null, locale: 'en-US', margin: { top: '30mm' } },
+      },
+    });
+    expect(api.calls.at(-1)?.body).toEqual({
+      template: 'invoice',
+      data: {},
+      locale: 'de-DE',
+      // the API lets settings.locale win, so the named locale is written into it
+      settings: { footer: null, locale: 'de-DE', margin: { top: '30mm' } },
+      meta: { source: 'mcp' },
+    });
+
+    await client.callTool({
+      name: 'markdown_to_pdf',
+      arguments: {
+        markdown: '# Notes',
+        theme: 'none',
+        settings: {
+          markdown: { breaks: true, theme: 'document' },
+          pdf: { outline: false, pdfa: '2b' },
+          footer: null,
+        },
+      },
+    });
+    expect(api.calls.at(-1)?.body).toEqual({
+      markdown: '# Notes',
+      output: 'pdf',
+      settings: {
+        markdown: { breaks: true, theme: 'none' },
+        // no outline argument, so settings.pdf.outline holds over the tool's default
+        pdf: { outline: false, pdfa: '2b' },
+        footer: null,
+      },
+      filename: 'document.pdf',
+      meta: { source: 'mcp' },
+    });
+    await client.callTool({
+      name: 'markdown_to_pdf',
+      arguments: {
+        markdown: '# Notes',
+        outline: true,
+        settings: { pdf: { outline: false } },
+      },
+    });
+    expect((api.calls.at(-1)?.body as { settings: unknown }).settings).toEqual({
+      pdf: { outline: true },
+    });
+    await close();
   });
 
   it('reads a form, fills it by its names, and hands a drawn page back as a picture (plan 30)', async () => {

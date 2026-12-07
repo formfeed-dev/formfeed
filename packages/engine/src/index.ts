@@ -132,6 +132,7 @@ export type {
 } from './lib/schema';
 export {
   DEFAULT_CHROME_PADDING,
+  PAPER_FORMATS,
   assembleDocument,
   chartInitScript,
   defaultSettings,
@@ -462,6 +463,23 @@ export type {
   MarkdownPictureProblem,
   PictureFiles,
 } from './lib/markdown/pictures';
+export {
+  HTML_DATA_TYPES,
+  HTML_TEXT_LIMIT,
+  HtmlFileError,
+  inlineHtmlFiles,
+} from './lib/html/files';
+export type {
+  HtmlFileProblem,
+  HtmlFiles,
+  InlineHtmlOptions,
+  InlinedHtml,
+  SkippedHtmlFile,
+} from './lib/html/files';
+export { HtmlCharsetError, decodeHtml } from './lib/html/decode';
+export type { DecodeHtmlOptions, DecodedHtml } from './lib/html/decode';
+export { checkPageAddress, pageFileName } from './lib/html/address';
+export type { PageAddressCheck, PageAddressProblem } from './lib/html/address';
 export { auditRuntime } from './lib/generated/frames';
 export { encodeTemplateText } from './lib/source-edit';
 export type { Dictionaries } from './lib/translation';
@@ -472,6 +490,7 @@ export type {
   AssembleVendor,
   FontFace,
   HeaderFooterSettings,
+  PaperFormat,
   RenderedDocument,
   TemplateKind,
   TemplateSettings,

@@ -34,7 +34,8 @@ export interface SanitisedDocument {
 }
 
 /** `src`/`href` of a resource the converter would have to fetch, which it never does. */
-const REMOTE_RESOURCE = /<(?:img|image|link|object|embed|iframe|input)\b[^>]*\b(?:src|href|data)\s*=\s*["']?(https?:|\/\/|file:)/gi;
+const REMOTE_RESOURCE =
+  /<(?:img|image|link|object|embed|iframe|input)\b[^>]*\b(?:src|href|data)\s*=\s*["']?(https?:|\/\/|file:)/gi;
 
 /** How many remote resources an HTML document references; they stay empty in the PDF. */
 export function remoteResourceCount(html: string): number {
@@ -54,7 +55,9 @@ export function sanitiseForConversion(bytes: Uint8Array): SanitisedDocument {
       bytes,
       removed: [],
       notes: remote
-        ? [`The document references ${remote} resource(s) on the web; they are not loaded and stay empty in the PDF`]
+        ? [
+            `The document references ${remote} resource(s) on the web; they are not loaded and stay empty in the PDF`,
+          ]
         : [],
     };
   }
@@ -134,7 +137,8 @@ export function parseAttributes(source: string): Record<string, string> {
   return attributes;
 }
 
-function decodeEntities(value: string): string {
+/** Decodes the character references XML knows (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`) and numeric ones. */
+export function decodeEntities(value: string): string {
   return value.replace(
     /&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi,
     (whole, name: string) => {

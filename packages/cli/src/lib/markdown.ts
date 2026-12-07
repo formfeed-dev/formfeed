@@ -9,6 +9,12 @@ import {
   markdownTextWithinLimit,
 } from '@formfeed/engine';
 import { CliError } from './errors';
+import {
+  isObject,
+  readSettingsFile,
+  withPageOptions,
+  type PageOptions,
+} from './render-settings';
 
 /**
  * `formfeed pdf convert notes.md` (plan 29, decision 10): a Markdown file becomes the request of a
@@ -21,7 +27,7 @@ export function isMarkdownFile(path: string): boolean {
   return /\.(md|markdown)$/i.test(path);
 }
 
-export interface MarkdownConvertOptions {
+export interface MarkdownConvertOptions extends Omit<PageOptions, 'waitFor'> {
   /** `--theme`: `document` or `none`. */
   theme?: string;
   /** `--css <file>`: a stylesheet after the theme. */
@@ -36,8 +42,6 @@ export interface MarkdownConvertOptions {
   math?: boolean;
   /** `--diagrams`: mermaid fences are drawn, as `settings.markdown.diagrams: true` (plan 33). */
   diagrams?: boolean;
-  landscape?: boolean;
-  pageRanges?: string;
 }
 
 export interface MarkdownConvertRequest {
@@ -47,9 +51,6 @@ export interface MarkdownConvertRequest {
   inlined: string[];
   library: string[];
 }
-
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 /** The text of a file, without the byte order mark an editor on Windows may write. */
 function readText(path: string): string {
@@ -66,22 +67,7 @@ export async function markdownConvertRequest(
   if (!markdownTextWithinLimit(text))
     throw new CliError(`${path}: ${MARKDOWN_REFUSALS.textTooLarge}`);
 
-  let settings: Record<string, unknown> = {};
-  if (options.settings) {
-    const file = resolve(cwd, options.settings);
-    if (!existsSync(file)) throw new CliError(`No settings file ${file}`);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(readText(file));
-    } catch (e) {
-      throw new CliError(
-        `${file} is not JSON: ${e instanceof Error ? e.message : String(e)}`,
-      );
-    }
-    if (!isObject(parsed))
-      throw new CliError(`${file} must hold a JSON object of render settings`);
-    settings = parsed;
-  }
+  let settings = readSettingsFile(options.settings, cwd);
   const given = settings['markdown'];
   if (given !== undefined && given !== null && !isObject(given))
     throw new CliError(MARKDOWN_REFUSALS.notObject);
@@ -105,11 +91,7 @@ export async function markdownConvertRequest(
   if (Object.keys(block).length) settings['markdown'] = block;
   const problem = markdownSettingsProblem(settings['markdown']);
   if (problem) throw new CliError(problem.message);
-  if (options.landscape) {
-    const paper = isObject(settings['paper']) ? settings['paper'] : {};
-    settings['paper'] = { ...paper, landscape: true };
-  }
-  if (options.pageRanges) settings['pageRanges'] = options.pageRanges;
+  settings = withPageOptions(settings, options);
 
   // a picture by a relative path inside the file's folder goes along; one outside is refused
   const folder = dirname(path);

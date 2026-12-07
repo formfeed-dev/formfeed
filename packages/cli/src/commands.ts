@@ -20,6 +20,7 @@ import { Command, InvalidArgumentError } from 'commander';
 import {
   defaultOutput,
   DISPLAY_TERMS,
+  emptyBrand,
   EINVOICE_FLAVOUR_NAMES,
   EINVOICE_PROFILE_NAMES,
   INVOICE_DATA_KEY,
@@ -40,6 +41,7 @@ import {
   jsreportTemplates,
   OfficeTemplateError,
   outputsForKind,
+  PAPER_FORMATS,
   RenderError,
   type Diagnostic as EngineDiagnostic,
   type ApitemplateListItem,
@@ -54,6 +56,7 @@ import type {
   FormfeedError,
   Render,
   RenderInput,
+  RenderRequest,
   SchemaChange,
   SharedPartialPutResult,
   TemplateVersion,
@@ -75,7 +78,20 @@ import {
   strictFailure,
   strictVerdict,
 } from './lib/accessibility';
+import {
+  addressRequest,
+  filesReport,
+  fillTemplateFile,
+  htmlFileRequest,
+  isAddress,
+  isHtmlFile,
+  readDataFile,
+  readHtmlFile,
+  sendAlong,
+  unknownSource,
+} from './lib/html';
 import { isMarkdownFile, markdownConvertRequest } from './lib/markdown';
+import { readSettingsFile } from './lib/render-settings';
 import {
   collect,
   fillValues,
@@ -141,6 +157,7 @@ import {
   officeSnapshot,
   officeVersionPayload,
   partialContentHash,
+  partialResolver,
   readBrand,
   readState,
   readTemplate,
@@ -1173,21 +1190,167 @@ export function buildProgram(ctx: ProgramContext = {}): Command {
       },
     );
 
+  /**
+   * `formfeed render invoice.html --data invoice.json` (plan 40, decision 10): the template file is
+   * filled here with the engine, its header, footer and PDF metadata too, then the files beside it
+   * are taken in, in that order, because a stylesheet taken in first could hold an engine's
+   * delimiters. The result goes out as `html`. A project around the working folder lends its
+   * partials and its brand kit; `asset()` leads to the workspace library, as for a project's template.
+   */
+  const renderTemplateFile = async (
+    source: string,
+    opts: {
+      data?: string;
+      out?: string;
+      output?: OutputFormat;
+      remote?: boolean;
+      engine?: EngineId;
+      settings?: string;
+      root?: string;
+    },
+  ): Promise<void> => {
+    const s = settings();
+    const cwd = ctx.cwd ?? process.cwd();
+    const path = resolve(cwd, source);
+    if (!statSync(path, { throwIfNoEntry: false })?.isFile())
+      throw new CliError(`No file ${path}`, exitCodes.usage);
+    if (opts.remote)
+      throw new CliError(
+        '--remote renders a pushed template by its slug; a template file renders from this machine',
+        exitCodes.usage,
+      );
+    const output = opts.output ?? 'pdf';
+    if (!['pdf', 'png', 'jpg', 'webp'].includes(output))
+      throw new CliError(
+        `A template file renders to pdf, png, jpg or webp, not ${output}; a Word or PowerPoint template lives in a project (formfeed init)`,
+        exitCodes.usage,
+      );
+    const label = basename(path);
+    const stem = basename(path, extname(path));
+    const data = readDataFile(opts.data, cwd);
+    const given = readSettingsFile(opts.settings, cwd);
+    const { text, guessed } = readHtmlFile(path);
+    const c = client(s);
+    const project = s.project;
+    const settingsFile = opts.settings
+      ? shown(resolve(cwd, opts.settings))
+      : '--settings';
+    const filled = await fillTemplateFile(
+      text,
+      {
+        engine: opts.engine ?? 'jinja2',
+        data,
+        settings: given,
+        assetBaseUrl: await remoteAssetBase(c),
+        brand: project ? readBrand(project) : emptyBrand(),
+        partials: project ? partialResolver(project) : () => undefined,
+      },
+      (part, e) =>
+        new CliError(
+          formatDiagnostic(
+            part === 'template' ? shown(path) : `${settingsFile} › ${part}`,
+            runtimeDiagnostic(e),
+          ),
+          exitCodes.validation,
+        ),
+    );
+    const sent = await sendAlong(
+      filled.html,
+      path,
+      { root: opts.root, guessed },
+      cwd,
+    );
+    // an e-invoice the settings declare goes with the data's `_invoice` block, as a project's does
+    const einvoice =
+      output === 'pdf' &&
+      given['einvoice'] !== undefined &&
+      given['einvoice'] !== null &&
+      given['einvoice'] !== false;
+    const live = startRun<never>(p(), 1);
+    let rendered: { finished: Render; bytes: Uint8Array | null };
+    try {
+      live.step(label, 'rendering');
+      rendered = await finishedRender(
+        c,
+        () =>
+          c.renders.create({
+            html: sent.html,
+            ...(Object.keys(filled.settings).length
+              ? { settings: filled.settings }
+              : {}),
+            output,
+            filename: `${stem}.${output}`,
+            ...(einvoice
+              ? { data: { [INVOICE_DATA_KEY]: data[INVOICE_DATA_KEY] } }
+              : {}),
+            meta: { source: 'formfeed render' },
+          }),
+        label,
+        { download: true, live },
+      );
+    } finally {
+      live.stop();
+    }
+    const { finished, bytes } = rendered;
+    const file = resolve(
+      cwd,
+      opts.out ?? `${stem}.${finished.output || output}`,
+    );
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, bytes ?? new Uint8Array());
+    emit(
+      p(),
+      {
+        ...finished,
+        file,
+        files: filesReport(sent),
+        warnings: sent.warnings,
+      },
+      () => [
+        ...sent.notes,
+        ...sent.warnings.map((w) => `warn   ${w}`),
+        ...einvoiceLines(finished.einvoice),
+        ...accessibilityLines(finished.accessibility),
+        ...pdfaLines(finished.pdfa),
+        `${finished.id}: ${finished.page_count ?? '?'} page(s), ${finished.units} unit(s) -> ${shown(file)}`,
+      ],
+    );
+  };
+
   program
-    .command('render <slug>')
+    .command('render <slug|file>')
     .description(
-      'True render through the API from the local files (test keys are free)',
+      "True render through the API from the local files (test keys are free): a project's template by its slug, or an HTML template file (.html) filled with --data, also outside a project, with the files beside it sent along",
     )
-    .option('--data <name-or-file>', 'data set name or a JSON file')
-    .option('--out <file>', 'output file (default: <slug>.<ext>)')
+    .option(
+      '--data <name-or-file>',
+      'data set name or a JSON file; for a template file, a JSON file (default: no data)',
+    )
+    .option(
+      '--out <file>',
+      'output file (default: <slug>.<ext>, or the file name with <ext>)',
+    )
     .option(
       '--output <format>',
-      "pdf, png, jpg, webp, docx or pptx (default: the template's kind and settings)",
+      "pdf, png, jpg, webp, docx or pptx (default: the template's kind and settings; pdf for a template file)",
       parseOutput,
     )
     .option(
       '--remote',
       'render the published remote version instead of local files',
+    )
+    .option(
+      '--engine <engine>',
+      'template file: jinja2 (default), liquid or handlebars',
+      parseEngine,
+    )
+    .option(
+      '--settings <file>',
+      'template file: a JSON file of render settings; its header, footer and PDF metadata are filled with the data too',
+    )
+    .option(
+      '--root <folder>',
+      'template file: the folder the files beside it are sent along from, which it lies inside (default: its own folder)',
     )
     .action(
       async (
@@ -1197,8 +1360,33 @@ export function buildProgram(ctx: ProgramContext = {}): Command {
           out?: string;
           output?: OutputFormat;
           remote?: boolean;
+          engine?: EngineId;
+          settings?: string;
+          root?: string;
         },
       ) => {
+        // plan 40, decision 10: a source with an extension is a file, since a slug has no dot
+        if (/[./\\]/.test(slug)) {
+          if (!isHtmlFile(slug))
+            throw new CliError(
+              `render takes a template's slug or an HTML template file (.html); to turn ${slug} into a PDF as it is: formfeed pdf convert ${slug}`,
+              exitCodes.usage,
+            );
+          await renderTemplateFile(slug, opts);
+          return;
+        }
+        const fileOnly = (
+          [
+            ['--engine', opts.engine],
+            ['--settings', opts.settings],
+            ['--root', opts.root],
+          ] as const
+        ).find(([, value]) => value !== undefined);
+        if (fileOnly)
+          throw new CliError(
+            `${fileOnly[0]} applies to a template file (.html); a project's template takes its engine and settings from its folder`,
+            exitCodes.usage,
+          );
         const s = settings();
         const project = requireProject(s);
         const c = client(s);
@@ -2280,24 +2468,36 @@ export function buildProgram(ctx: ProgramContext = {}): Command {
   pdfCmd
     .command('convert <source>')
     .description(
-      'Convert a Word, Excel, PowerPoint, OpenDocument, RTF or HTML file to PDF (Starter plan and above); a render id (rnd_…) of a Word or PowerPoint template converts its output. A Markdown file (.md) is rendered as a Markdown document on every plan, its pictures inside its folder sent along',
+      'Turn a file or a web page into a PDF. A public web page by its https address and an HTML file (.html, with the stylesheets, scripts, pictures and fonts beside it sent along) print with Chromium, and a Markdown file (.md, its pictures inside its folder sent along) renders as a document, on every plan. A Word, Excel, PowerPoint, OpenDocument or RTF file converts with LibreOffice (Starter plan and above), as does a render id (rnd_…) of a Word or PowerPoint template',
     )
     .option(
       '--out <file>',
-      'output file (default: the file name with .pdf, or <render id>.pdf)',
+      'output file (default: the file name with .pdf, the last part of the address, or <render id>.pdf)',
     )
-    .option('--page-ranges <ranges>', 'pages to convert, e.g. 1-3,5')
+    .option('--page-ranges <ranges>', 'pages to keep, e.g. 1-3,5')
     .option(
       '--landscape',
-      'landscape for spreadsheets, Markdown and documents without their own page setup',
+      'landscape pages; for an office file, spreadsheets and documents without their own page setup',
+    )
+    .option(
+      '--paper <format>',
+      `Markdown, HTML and web pages: the paper size, one of ${PAPER_FORMATS.join(', ')} (default A4)`,
+    )
+    .option(
+      '--wait-for <selector>',
+      'HTML and web pages: print once a visible element matches this CSS selector, for content a script draws after loading',
+    )
+    .option(
+      '--root <folder>',
+      'HTML: the folder the files beside it are sent along from, which the file lies inside (default: its own folder)',
+    )
+    .option(
+      '--settings <file>',
+      'Markdown, HTML and web pages: a JSON file of render settings, which the other options go over',
     )
     .option('--single-page-sheets', 'each spreadsheet sheet on one page')
     .option('--theme <theme>', 'Markdown: document (default) or none')
     .option('--css <file>', 'Markdown: a stylesheet after the theme')
-    .option(
-      '--settings <file>',
-      'Markdown: a JSON file of render settings, which the other options go over',
-    )
     .option(
       '--raw-html',
       'Markdown: write raw HTML in the text as it stands instead of showing it as text',
@@ -2322,10 +2522,13 @@ export function buildProgram(ctx: ProgramContext = {}): Command {
           out?: string;
           pageRanges?: string;
           landscape?: boolean;
+          paper?: string;
+          waitFor?: string;
+          root?: string;
+          settings?: string;
           singlePageSheets?: boolean;
           theme?: string;
           css?: string;
-          settings?: string;
           rawHtml?: boolean;
           highlight: boolean;
           math?: boolean;
@@ -2335,25 +2538,35 @@ export function buildProgram(ctx: ProgramContext = {}): Command {
       ) => {
         const s = settings();
         const cwd = ctx.cwd ?? process.cwd();
+        // plan 40, decision 6: the kind of source decides what the API is asked for
+        const address = isAddress(source);
         const path = resolve(cwd, source);
-        const isFile = existsSync(path);
-        if (!isFile && !/^rnd_[A-Za-z0-9]+$/.test(source))
-          throw new CliError(
-            `No file ${path}, and ${source} is not a render id (rnd_…)`,
-            exitCodes.usage,
-          );
+        const isFile =
+          !address &&
+          Boolean(statSync(path, { throwIfNoEntry: false })?.isFile());
+        if (!address && !isFile && !/^rnd_[A-Za-z0-9]+$/.test(source))
+          throw unknownSource(source, path);
         if (
           opts.pageRanges &&
           !/^\d+(-\d+)?(,\d+(-\d+)?)*$/.test(opts.pageRanges)
         )
           throw new CliError('--page-ranges looks like 1-3,5', exitCodes.usage);
         const stem = isFile ? basename(path, extname(path)) : source;
-        const markdown = isFile && isMarkdownFile(path);
+        const kind = address
+          ? 'address'
+          : !isFile
+            ? 'render'
+            : isMarkdownFile(path)
+              ? 'markdown'
+              : isHtmlFile(path)
+                ? 'html'
+                : 'office';
+        const printed =
+          kind === 'address' || kind === 'markdown' || kind === 'html';
         const markdownOnly = (
           [
             ['--theme', opts.theme],
             ['--css', opts.css],
-            ['--settings', opts.settings],
             ['--raw-html', opts.rawHtml],
             // true unless the option was given, as for every --no- option
             ['--no-highlight', opts.highlight ? undefined : false],
@@ -2361,87 +2574,108 @@ export function buildProgram(ctx: ProgramContext = {}): Command {
             ['--diagrams', opts.diagrams],
           ] as const
         ).find(([, value]) => value !== undefined);
-        if (!markdown && markdownOnly)
+        if (kind !== 'markdown' && markdownOnly)
           throw new CliError(
             `${markdownOnly[0]} applies to a Markdown file (.md)`,
             exitCodes.usage,
           );
-        if (markdown && opts.singlePageSheets)
+        const printOnly = (
+          [
+            ['--paper', opts.paper],
+            ['--settings', opts.settings],
+          ] as const
+        ).find(([, value]) => value !== undefined);
+        if (!printed && printOnly)
+          throw new CliError(
+            `${printOnly[0]} applies to a Markdown or HTML file or a web address; an office file converts with LibreOffice, which takes --page-ranges, --landscape and --single-page-sheets`,
+            exitCodes.usage,
+          );
+        if (opts.waitFor !== undefined && kind !== 'html' && kind !== 'address')
+          throw new CliError(
+            '--wait-for applies to an HTML file or a web address',
+            exitCodes.usage,
+          );
+        if (opts.root !== undefined && kind !== 'html')
+          throw new CliError('--root applies to an HTML file', exitCodes.usage);
+        if (printed && opts.singlePageSheets)
           throw new CliError(
             '--single-page-sheets applies to spreadsheets',
             exitCodes.usage,
           );
-        if (markdown) {
-          const request = await markdownConvertRequest(path, opts, cwd);
+        if (printed) {
+          // Chromium prints these, through a render on every plan (plan 29, plan 40)
+          let request: RenderRequest;
+          let filename = `${stem}.pdf`;
+          let label = basename(path);
+          let lines: string[] = [];
+          let files: Record<string, unknown> = {};
+          const withSettings = (given: Record<string, unknown>) =>
+            Object.keys(given).length ? { settings: given } : {};
+          if (kind === 'address') {
+            const page = addressRequest(source, opts, cwd);
+            request = { url: page.url, ...withSettings(page.settings) };
+            filename = page.filename;
+            label = page.url;
+          } else if (kind === 'markdown') {
+            const markdown = await markdownConvertRequest(path, opts, cwd);
+            request = {
+              markdown: markdown.markdown,
+              ...withSettings(markdown.settings),
+            };
+            lines = [
+              ...markdown.inlined.map((p) => `picture ${p} sent along`),
+              ...markdown.library.map(
+                (p) => `picture ${p} named in the file library`,
+              ),
+            ];
+            files = {
+              pictures: {
+                inlined: markdown.inlined,
+                library: markdown.library,
+              },
+            };
+          } else {
+            const html = await htmlFileRequest(path, opts, cwd);
+            request = { html: html.html, ...withSettings(html.settings) };
+            lines = [
+              ...html.sent.notes,
+              ...html.sent.warnings.map((w) => `warn   ${w}`),
+            ];
+            files = {
+              files: filesReport(html.sent),
+              warnings: html.sent.warnings,
+            };
+          }
           const c = client(s);
-          const label = basename(path);
-          let finished: Render;
-          try {
-            const created = await c.renders.create({
-              markdown: request.markdown,
-              ...(Object.keys(request.settings).length
-                ? { settings: request.settings }
-                : {}),
-              output: 'pdf',
-              filename: `${stem}.pdf`,
-              meta: { source: 'formfeed pdf convert' },
-            });
-            finished =
-              created.status === 'succeeded' || created.status === 'failed'
-                ? created
-                : await c.renders.waitFor(created.id);
-          } catch (e) {
-            // a strict pdf.ua or a PDF/A level the file failed is a finding about the document
-            const verdict = strictVerdict(e);
-            if (verdict)
-              throw strictFailure(label, verdict, (e as FormfeedError).problem);
-            const archive = pdfaVerdict(e);
-            if (archive)
-              throw pdfaFailure(label, archive, (e as FormfeedError).problem);
-            throw e;
-          }
-          if (finished.status !== 'succeeded') {
-            if (
-              finished.error?.code === 'pdfua_validation_failed' &&
-              finished.accessibility
-            )
-              throw strictFailure(label, finished.accessibility, finished);
-            if (
-              finished.error?.code === 'pdfa_validation_failed' &&
-              finished.pdfa
-            )
-              throw pdfaFailure(label, finished.pdfa, finished);
-            throw new CliError(
-              `render ${finished.id} failed: ${JSON.stringify(finished.error)}`,
-              exitCodes.network,
-              finished,
-            );
-          }
-          const notes = [
-            ...request.inlined.map((p) => `picture ${p} sent along`),
-            ...request.library.map(
-              (p) => `picture ${p} named in the file library`,
-            ),
+          const { finished, bytes } = await finishedRender(
+            c,
+            () =>
+              c.renders.create({
+                ...request,
+                output: 'pdf',
+                filename,
+                meta: { source: 'formfeed pdf convert' },
+              }),
+            label,
+            { download: opts.download },
+          );
+          lines.push(
             ...accessibilityLines(finished.accessibility),
             ...pdfaLines(finished.pdfa),
-          ];
+          );
           const summary = `${finished.id}: ${finished.page_count ?? '?'} page(s), ${finished.units} unit(s)`;
-          const pictures = {
-            inlined: request.inlined,
-            library: request.library,
-          };
-          if (!opts.download) {
-            emit(p(), { ...finished, pictures }, () => [
-              ...notes,
+          if (!bytes) {
+            emit(p(), { ...finished, ...files }, () => [
+              ...lines,
               `${summary}, ${finished.download_url ?? 'no URL'}`,
             ]);
             return;
           }
-          const file = resolve(cwd, opts.out ?? `${stem}.pdf`);
+          const file = resolve(cwd, opts.out ?? filename);
           mkdirSync(dirname(file), { recursive: true });
-          writeFileSync(file, await c.renders.download(finished));
-          emit(p(), { ...finished, file, pictures }, () => [
-            ...notes,
+          writeFileSync(file, bytes);
+          emit(p(), { ...finished, file, ...files }, () => [
+            ...lines,
             `${summary} -> ${shown(file)}`,
           ]);
           return;
@@ -3717,6 +3951,54 @@ function renderInputError(id: string, error: FormfeedError): unknown {
       error.problem,
     );
   return error;
+}
+
+/**
+ * A render asked for, waited for while it continues in the background, and downloaded unless the
+ * command says not to (plan 40: `pdf convert` for Markdown, HTML and addresses, `render <file>`). A
+ * strict PDF/UA check or a PDF/A level the file failed is a finding about the document (exit code
+ * 1), whether the request answered it or the render did later.
+ */
+async function finishedRender(
+  c: ReturnType<typeof createClient>,
+  create: () => Promise<Render>,
+  label: string,
+  options: { download: boolean; live?: { update(text: string): void } },
+): Promise<{ finished: Render; bytes: Uint8Array | null }> {
+  try {
+    const render = await create();
+    if (render.status !== 'succeeded' && render.status !== 'failed')
+      options.live?.update('waiting for the render');
+    const finished =
+      render.status === 'succeeded' || render.status === 'failed'
+        ? render
+        : await c.renders.waitFor(render.id);
+    if (finished.status !== 'succeeded') {
+      if (
+        finished.error?.code === 'pdfua_validation_failed' &&
+        finished.accessibility
+      )
+        throw strictFailure(label, finished.accessibility, finished);
+      if (finished.error?.code === 'pdfa_validation_failed' && finished.pdfa)
+        throw pdfaFailure(label, finished.pdfa, finished);
+      throw new CliError(
+        `render ${finished.id} failed: ${JSON.stringify(finished.error)}`,
+        exitCodes.network,
+        finished,
+      );
+    }
+    if (!options.download) return { finished, bytes: null };
+    options.live?.update('downloading');
+    return { finished, bytes: await c.renders.download(finished) };
+  } catch (e) {
+    const verdict = strictVerdict(e);
+    if (verdict)
+      throw strictFailure(label, verdict, (e as FormfeedError).problem);
+    const archive = pdfaVerdict(e);
+    if (archive)
+      throw pdfaFailure(label, archive, (e as FormfeedError).problem);
+    throw e;
+  }
 }
 
 /** A render-time failure as a diagnostic, with the template position when the engine knows it. */

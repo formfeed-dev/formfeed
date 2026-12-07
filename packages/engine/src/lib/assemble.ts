@@ -19,6 +19,27 @@ export interface HeaderFooterSettings {
 /** The side padding Formfeed gives header and footer unless the template sets its own. */
 export const DEFAULT_CHROME_PADDING = '0 10mm';
 
+/**
+ * The paper formats `settings.paper.format` names, as Playwright's `page.pdf` knows them (the
+ * render-worker's `pdf-viewport.ts` sizes its window from the same table, and its spec holds the two
+ * equal). The worker reads a format without regard to case; these are the spellings the docs use.
+ */
+export const PAPER_FORMATS = [
+  'A0',
+  'A1',
+  'A2',
+  'A3',
+  'A4',
+  'A5',
+  'A6',
+  'Letter',
+  'Legal',
+  'Tabloid',
+  'Ledger',
+] as const;
+
+export type PaperFormat = (typeof PAPER_FORMATS)[number];
+
 export interface TemplateSettings {
   paper?: {
     format?: string;

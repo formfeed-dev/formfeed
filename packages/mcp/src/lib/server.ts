@@ -1,11 +1,17 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   checkInvoice,
+  checkPageAddress,
+  decodeHtml,
   getEngine,
   inferSchema,
+  inlineHtmlFiles,
   inlineMarkdownPictures,
   outputFormats,
+  pageFileName,
   type Diagnostic,
+  type HtmlFiles,
+  type InlinedHtml,
 } from '@formfeed/engine';
 import {
   Formfeed,
@@ -108,8 +114,10 @@ export const SERVER_INFO = { name: 'formfeed', version: '0.3.35' };
  * Tool annotations, spelled out in full because directories read them literally: ChatGPT's wants
  * `readOnlyHint`, `destructiveHint` and `openWorldHint` on every tool, Claude's a title plus one of
  * the first two (docs/marketing/listings.md). No tool deletes or overwrites anything (save_template
- * adds a draft version beside the others), and none acts outside the key's workspace and the user's
- * own files: a render's output is reachable only through its signed link.
+ * adds a draft version beside the others). All but one act only on the key's workspace and the
+ * user's own files, a render's output reachable only through its signed link; url_to_pdf fetches
+ * whatever public page it is given, so its world is open (plan 40, decision 2), which a client may
+ * take as a reason to ask its user before the call.
  */
 const READS = {
   readOnlyHint: true,
@@ -122,6 +130,112 @@ const CREATES = {
   idempotentHint: false,
   openWorldHint: false,
 } as const;
+const OPENS = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: true,
+} as const;
+
+/**
+ * The `settings` of the four tools that render (plan 40, decision 4): the API's render settings as
+ * they are, so an agent reaches every one without a named argument for each. One description, which
+ * each tool may add a sentence to.
+ */
+const SETTINGS_DESCRIPTION =
+  'Render settings of the API, as https://docs.formfeed.dev/templates/settings lists them: margin, header, footer, scale, printBackground, pageRanges, waitFor, pdf (metadata, pdfa, ua), image and the rest. Merged key by key over the template\'s settings or the defaults; null removes a section, such as "footer": null; the named arguments of this tool go over them';
+const settingsInput = z.record(z.string(), z.unknown()).optional();
+
+/**
+ * The named arguments of a tool over its `settings`, key by key at every depth (plan 40, decision 4):
+ * a named argument replaces only the key it names, so `paper: "Letter"` keeps
+ * `settings.paper.landscape`.
+ */
+function overlay(
+  below: Record<string, unknown>,
+  over: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...below };
+  for (const [key, value] of Object.entries(over)) {
+    const under = out[key];
+    out[key] =
+      isRecord(value) && isRecord(under) ? overlay(under, value) : value;
+  }
+  return out;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** A file name that the API prints with Chromium as an HTML document (plan 40, decision 5). */
+const isHtmlName = (name: string | undefined) =>
+  name !== undefined && /\.html?$/i.test(name);
+
+/**
+ * The files inside a document's folder on this machine, for the stdio server only (plan 40,
+ * decision 7): a name is read only when it lies inside the folder after its links are followed, so a
+ * link placed in the folder cannot lead out of it, and a name with no file behind it reads as null.
+ */
+async function folderFiles(folder: string) {
+  const { readFile, realpath, stat } = await import('node:fs/promises');
+  const { isAbsolute, join, relative, resolve } = await import('node:path');
+  const root = await realpath(folder);
+  const inside = (file: string) => {
+    const rest = relative(root, file);
+    return rest !== '' && !rest.startsWith('..') && !isAbsolute(rest);
+  };
+  const read = async (file: string): Promise<Uint8Array | null> => {
+    const real = await realpath(file).catch(() => null);
+    if (!real || !inside(real)) return null;
+    const info = await stat(real).catch(() => null);
+    return info?.isFile() ? new Uint8Array(await readFile(real)) : null;
+  };
+  /** For inlineHtmlFiles, which names a file by its `/`-separated path inside the folder. */
+  const html: HtmlFiles = {
+    read: (path) => read(join(root, ...path.split('/'))),
+  };
+  return {
+    /** For inlineMarkdownPictures: the file a picture names, or null for a name outside the folder. */
+    locate(name: string) {
+      const file = resolve(root, name);
+      return inside(file) ? file : null;
+    },
+    read,
+    html,
+  };
+}
+
+/**
+ * What an agent should know about an HTML document it converted: a character set that was guessed,
+ * and for one that went with the files beside it, the names that load from the file library or
+ * nothing at all, and what was left as written.
+ */
+function htmlNotes(guessed: boolean, sent?: InlinedHtml): string[] {
+  const notes: string[] = [];
+  if (guessed)
+    notes.push(
+      'The document declares no character set and is not UTF-8, so it was read as windows-1252; check that its special characters came out right',
+    );
+  if (!sent) return notes;
+  for (const name of sent.library)
+    notes.push(
+      `${name} has no file beside the document, so the render looks for it in the workspace's file library`,
+    );
+  for (const name of sent.missing)
+    notes.push(
+      `${name} has no file beside the document, and a complete document does not reach the file library, so the PDF goes without it`,
+    );
+  for (const { path, reason } of sent.skipped)
+    notes.push(
+      reason === 'document'
+        ? `${path} is a document of its own (a frame, object, embed or SVG use) and was not sent, so it stays empty`
+        : reason === 'imports'
+          ? `${path} is a module script that imports other files: it went along, but the files it imports did not, so it will not run; bundle it into one file`
+          : `${path} was not sent: only pictures, fonts, stylesheets and scripts go along`,
+    );
+  return notes;
+}
 
 const engineSchema = z.enum(['jinja2', 'liquid', 'handlebars']);
 const outputSchema = z.enum(outputFormats);
@@ -194,6 +308,12 @@ const renderOutput = {
     .optional()
     .describe(
       'What fill_pdf_form did: the fields filled, those left out (unknown name or invalid value) and those whose calculation or display format no viewer ran',
+    ),
+  notes: z
+    .array(z.string())
+    .optional()
+    .describe(
+      'What convert_to_pdf could not send along with an HTML file, such as a picture with no file beside it',
     ),
 };
 
@@ -481,7 +601,7 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
   const server = new McpServer(SERVER_INFO, {
     instructions:
       (client ? '' : `${NO_KEY_INSTRUCTION} `) +
-      'Formfeed renders PDFs and images from HTML templates, and fills Word and PowerPoint templates (as DOCX, PPTX or PDF). Start with list_templates, read the data shape with get_template_schema, check data with validate_template, then call render and hand the download_url to the user. An image render also returns the picture itself, so look at it before handing it on. For an e-invoice (ZUGFeRD / Factur-X), put the invoice into data._invoice, check it with check_invoice, and call render with einvoice set; the template prints the same block. validate_einvoice says which rules an e-invoice XML passed, by which validator, also one Formfeed did not make. markdown_to_pdf turns a Markdown document, such as a report you wrote, into a PDF without a template. convert_to_pdf turns office documents into PDFs. For a PDF that already exists, a render or one you are given: get_pdf_info reads its pages and form fields, fill_pdf_form fills the form by those names, redact_pdf removes text for good and checks that it is gone, split_pdf and compress_pdf cut and shrink it, and pdf_to_image draws a page and hands the picture back so you can look at it. To change a template or write a new one, read it with get_template_source and save it with save_template: it stays a draft until a person publishes it in Formfeed. get_workspace says which workspace this server works in and what the period has left.',
+      'Formfeed renders PDFs and images from HTML templates, and fills Word and PowerPoint templates (as DOCX, PPTX or PDF). Start with list_templates, read the data shape with get_template_schema, check data with validate_template, then call render and hand the download_url to the user. An image render also returns the picture itself, so look at it before handing it on. For an e-invoice (ZUGFeRD / Factur-X), put the invoice into data._invoice, check it with check_invoice, and call render with einvoice set; the template prints the same block. validate_einvoice says which rules an e-invoice XML passed, by which validator, also one Formfeed did not make. markdown_to_pdf turns a Markdown document, such as a report you wrote, into a PDF without a template. url_to_pdf prints a public web page by its https address, as a PDF or a picture. convert_to_pdf turns an HTML file into a PDF with Chromium on every plan, and Word, Excel, PowerPoint and OpenDocument files with LibreOffice from the Starter plan. render, markdown_to_pdf, url_to_pdf and convert_to_pdf for HTML take settings, the render settings of the API (margins, header, footer and the rest). For a PDF that already exists, a render or one you are given: get_pdf_info reads its pages and form fields, fill_pdf_form fills the form by those names, redact_pdf removes text for good and checks that it is gone, split_pdf and compress_pdf cut and shrink it, and pdf_to_image draws a page and hands the picture back so you can look at it. To change a template or write a new one, read it with get_template_source and save it with save_template: it stays a draft until a person publishes it in Formfeed. get_workspace says which workspace this server works in and what the period has left.',
   });
 
   /**
@@ -503,9 +623,15 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
       return [];
     }
   };
-  /** A render's result: its summary as text and structured content, then its picture if it has one. */
-  const renderResult = async (render: Render) => {
-    const result = text(renderSummary(render));
+  /**
+   * A render's result: its summary as text and structured content, with what the call has to say
+   * about what it sent, then its picture if it has one.
+   */
+  const renderResult = async (render: Render, notes: string[] = []) => {
+    const result = text({
+      ...renderSummary(render),
+      ...(notes.length > 0 ? { notes } : {}),
+    });
     return {
       ...result,
       content: [...result.content, ...(await picture(render))],
@@ -1259,7 +1385,7 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
     {
       title: 'Render a document',
       description:
-        "Creates a document by filling a stored template, or ad-hoc html, with data: a PDF or image, or DOCX, PPTX or PDF from Word and PowerPoint templates. Returns the render with status and download_url; for an image (png, jpg or webp) up to 2 MB the result also carries the picture itself, so look at what you made before handing it on (a PDF comes as its link). Use it to make a document from data; to turn an existing office file into a PDF, use convert_to_pdf, and for a Markdown document, markdown_to_pdf. Stored templates render their published version, so one whose published_version is null fails with template_not_found. Every call is a new render: a live key or a signed-in agent consumes units, a test key is free (watermarked on the Free plan). A render that fails returns status failed and an error with code and message; validate_template finds most causes beforehand. With einvoice the PDF becomes a ZUGFeRD / Factur-X e-invoice built from data._invoice (check the block with check_invoice first): the render then carries einvoice, the validator's report, and a refused invoice names the fields and rules to fix. The link expires at expires_at; get_render issues a fresh one.",
+        "Creates a document by filling a stored template, or ad-hoc html, with data: a PDF or image, or DOCX, PPTX or PDF from Word and PowerPoint templates. Returns the render with status and download_url; for an image (png, jpg or webp) up to 2 MB the result also carries the picture itself, so look at what you made before handing it on (a PDF comes as its link). Use it to make a document from data; to turn an existing office or HTML file into a PDF, use convert_to_pdf, for a web page by its address, url_to_pdf, and for a Markdown document, markdown_to_pdf. settings change a render without changing the template, such as other margins or no footer. Stored templates render their published version, so one whose published_version is null fails with template_not_found. Every call is a new render: a live key or a signed-in agent consumes units, a test key is free (watermarked on the Free plan). A render that fails returns status failed and an error with code and message; validate_template finds most causes beforehand. With einvoice the PDF becomes a ZUGFeRD / Factur-X e-invoice built from data._invoice (check the block with check_invoice first): the render then carries einvoice, the validator's report, and a refused invoice names the fields and rules to fix. The link expires at expires_at; get_render issues a fresh one.",
       inputSchema: {
         template: z
           .string()
@@ -1297,6 +1423,7 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
           .string()
           .optional()
           .describe('BCP 47 tag for helpers and translations, e.g. de-DE'),
+        settings: settingsInput.describe(SETTINGS_DESCRIPTION),
         wait: z
           .boolean()
           .default(true)
@@ -1349,6 +1476,7 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
       output,
       filename,
       locale,
+      settings,
       wait,
       einvoice,
     }) => {
@@ -1363,6 +1491,10 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
           ...(output ? { output } : {}),
           ...(filename ? { filename } : {}),
           ...(locale ? { locale } : {}),
+          // the API lets settings.locale win over locale; here the named argument goes over settings
+          ...(settings
+            ? { settings: locale ? overlay(settings, { locale }) : settings }
+            : {}),
           ...(einvoice !== undefined
             ? { post: { einvoice: einvoice === true ? {} : einvoice } }
             : {}),
@@ -1391,7 +1523,7 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
         'The headings become the PDF bookmarks by default, and pdf_ua checks the file against PDF/UA-1 before it is delivered.',
         'If the text holds formulas ($…$, $$…$$ or a ```math fence), set math: they are typeset with KaTeX, and a formula that does not parse fails the call naming its line; without math a $ is text, as in prices.',
         'If it holds ```mermaid fences, set diagrams: they are drawn by Mermaid; give each an accTitle line, its name in the PDF, and a diagram that cannot be drawn fails the call naming its line.',
-        'To fill a template with data, use render; to convert an office file, use convert_to_pdf.',
+        'To fill a template with data, use render; to convert an office or HTML file, use convert_to_pdf, and for a web page by its address, url_to_pdf.',
         'Every call is a new render: one unit per started five pages on a live key or for a signed-in agent, free with a test key; every plan.',
       ].join(' '),
       inputSchema: {
@@ -1452,7 +1584,7 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
         landscape: z.boolean().optional().describe('Landscape pages'),
         outline: z
           .boolean()
-          .default(true)
+          .optional()
           .describe(
             'Bookmarks from the headings (default true); they cost nothing',
           ),
@@ -1462,6 +1594,9 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
           .describe(
             'Makes the file a PDF/UA-1 document checked by veraPDF; a file that fails is not delivered and the result names the rules',
           ),
+        settings: settingsInput.describe(
+          `${SETTINGS_DESCRIPTION}. settings.markdown takes the look: theme, css, html, breaks, highlight, math and diagrams`,
+        ),
         filename: z
           .string()
           .optional()
@@ -1490,29 +1625,14 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
         let markdown: string;
         let name = 'document';
         if (path !== undefined) {
-          const { readFile, stat } = await import('node:fs/promises');
-          const { basename, dirname, extname, isAbsolute, relative, resolve } =
-            await import('node:path');
+          const { readFile } = await import('node:fs/promises');
+          const { basename, dirname, extname } = await import('node:path');
           if (!/\.(md|markdown)$/i.test(path))
             return failure(new Error(`${path} is not a Markdown file (.md)`));
-          const folder = dirname(path);
+          const files = await folderFiles(dirname(path));
           const pictures = await inlineMarkdownPictures(
             (await readFile(path, 'utf8')).replace(/^\uFEFF/, ''),
-            {
-              locate(picture) {
-                const file = resolve(folder, picture);
-                const inside = relative(folder, file);
-                return inside && !inside.startsWith('..') && !isAbsolute(inside)
-                  ? file
-                  : null;
-              },
-              async read(file) {
-                const info = await stat(file).catch(() => null);
-                return info?.isFile()
-                  ? new Uint8Array(await readFile(file))
-                  : null;
-              },
-            },
+            files,
           );
           markdown = pictures.markdown;
           name = basename(path, extname(path));
@@ -1528,7 +1648,7 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
           outline,
           pdf_ua,
         } = args;
-        const settings = {
+        const named = {
           ...(theme || css || math || diagrams
             ? {
                 markdown: {
@@ -1547,12 +1667,21 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
                 },
               }
             : {}),
-          pdf: {
-            outline,
-            ...(pdf_ua ? { ua: true } : {}),
-            ...(title ? { metadata: { title } } : {}),
-          },
+          ...(outline !== undefined || pdf_ua || title
+            ? {
+                pdf: {
+                  ...(outline !== undefined ? { outline } : {}),
+                  ...(pdf_ua ? { ua: true } : {}),
+                  ...(title ? { metadata: { title } } : {}),
+                },
+              }
+            : {}),
         };
+        // bookmarks unless the call says otherwise, in outline or in settings.pdf.outline
+        const settings = overlay(
+          overlay({ pdf: { outline: true } }, args.settings ?? {}),
+          named,
+        );
         let render = await api().renders.create({
           markdown,
           output: 'pdf',
@@ -1574,17 +1703,153 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
   );
 
   server.registerTool(
+    'url_to_pdf',
+    {
+      title: 'Turn a web page into a PDF',
+      description: [
+        'Prints a public web page by its https address as a PDF, or takes a picture of it (png, jpg or webp), as Chromium shows it, and returns the render with status and download_url; a picture up to 2 MB also comes back itself, so look at it before handing it on.',
+        'Formfeed fetches the page from the internet as a browser would, without the cookies, sign-in or headers of the user, so a page behind a sign-in prints its sign-in form.',
+        'The address is checked before anything is sent: http addresses, a user name or password in the address, and local or private hosts (localhost, 192.168.x.x, .internal names) are refused;',
+        options.localFiles
+          ? 'for a page on this machine, save it as HTML and pass its path to convert_to_pdf, which sends the files beside it along.'
+          : "for a page on the user's machine, pass its HTML to render instead.",
+        'To make a document from a template and data, use render; for an HTML file, convert_to_pdf; for Markdown, markdown_to_pdf.',
+        'Every call is a new render that counts units like any other: free with a test key (watermarked on the Free plan), on every plan.',
+      ].join(' '),
+      inputSchema: {
+        url: z
+          .string()
+          .describe(
+            "The page's address, e.g. https://example.com/pricing; https only, on a public host",
+          ),
+        output: z
+          .enum(['pdf', 'png', 'jpg', 'webp'])
+          .default('pdf')
+          .describe(
+            'pdf (default) prints the page; png, jpg or webp take a picture of its first 1200 by 630 CSS pixels, or of the whole page with full_page; settings.image sets another size',
+          ),
+        paper: z
+          .enum(['A4', 'Letter'])
+          .optional()
+          .describe(
+            'Paper size of a PDF; A4 when left out, any other through settings.paper',
+          ),
+        landscape: z
+          .boolean()
+          .optional()
+          .describe('Landscape pages, for a PDF'),
+        wait_for_selector: z
+          .string()
+          .optional()
+          .describe(
+            'A CSS selector, e.g. #chart canvas: the page is printed once a visible element matching it is there, for content a script draws after loading. The render fails with render_timeout when none is there within 5 seconds (settings.waitFor.timeoutMs, at most 30,000)',
+          ),
+        full_page: z
+          .boolean()
+          .optional()
+          .describe(
+            'For a picture: the whole page from top to bottom instead of its first window',
+          ),
+        settings: settingsInput.describe(SETTINGS_DESCRIPTION),
+        filename: z
+          .string()
+          .optional()
+          .describe(
+            'Name of the file behind download_url; left out, it is taken from the address, e.g. pricing.pdf for https://example.com/pricing',
+          ),
+        wait: z
+          .boolean()
+          .default(true)
+          .describe(
+            'true waits for a render that continues in the background; false returns it as it is, to check later with get_render',
+          ),
+      },
+      outputSchema: renderOutput,
+      annotations: OPENS,
+    },
+    async (args) => {
+      try {
+        const checked = checkPageAddress(args.url);
+        if (!checked.ok)
+          return failure(
+            new Error(
+              checked.problem !== 'private'
+                ? checked.message
+                : `${checked.message}; ${
+                    options.localFiles
+                      ? 'save the page as HTML and pass its path to convert_to_pdf, which sends the files beside it along'
+                      : "pass the page's HTML to render instead"
+                  }`,
+            ),
+          );
+        const picture = args.output !== 'pdf';
+        if (picture && (args.paper || args.landscape !== undefined))
+          return failure(
+            new Error(
+              'paper and landscape are for a PDF; a picture takes its size from settings.image (width, height), or the whole page with full_page',
+            ),
+          );
+        if (!picture && args.full_page !== undefined)
+          return failure(
+            new Error(
+              'full_page is for a picture (output png, jpg or webp); a PDF prints the whole page',
+            ),
+          );
+        const named = {
+          ...(args.paper || args.landscape !== undefined
+            ? {
+                paper: {
+                  ...(args.paper ? { format: args.paper } : {}),
+                  ...(args.landscape !== undefined
+                    ? { landscape: args.landscape }
+                    : {}),
+                },
+              }
+            : {}),
+          ...(args.wait_for_selector
+            ? { waitFor: { selector: args.wait_for_selector } }
+            : {}),
+          ...(args.full_page !== undefined
+            ? { image: { fullPage: args.full_page } }
+            : {}),
+        };
+        const settings = overlay(args.settings ?? {}, named);
+        let render = await api().renders.create({
+          url: checked.url.href,
+          output: args.output,
+          ...(Object.keys(settings).length > 0 ? { settings } : {}),
+          filename: args.filename ?? pageFileName(checked.url, args.output),
+          meta: { source: 'mcp' },
+        });
+        if (
+          args.wait &&
+          render.status !== 'succeeded' &&
+          render.status !== 'failed'
+        )
+          render = await api().renders.waitFor(render.id);
+        return await renderResult(render);
+      } catch (e) {
+        return failure(e);
+      }
+    },
+  );
+
+  server.registerTool(
     'convert_to_pdf',
     {
-      title: 'Convert an office document to PDF',
+      title: 'Convert a document to PDF',
       description: [
-        'Converts an existing Word, Excel, PowerPoint, OpenDocument, RTF or HTML document (up to 20 MB) to a PDF as it is, without filling in data, and returns the render with status and download_url.',
-        'To make a document from a template and data, use render instead.',
+        'Converts an existing document to a PDF as it is, without filling in data, and returns the render with status and download_url.',
+        options.localFiles
+          ? 'An HTML file (.html or .htm) is printed by Chromium as a browser prints it, on every plan; with path, the stylesheets, pictures, fonts and scripts inside its folder go along.'
+          : 'An HTML file (.html or .htm) is printed by Chromium as a browser prints it, on every plan; it goes alone, so it should hold its styles and pictures or name them by https address.',
+        'Word, Excel, PowerPoint, OpenDocument and RTF files up to 20 MB are converted by LibreOffice, from the Starter plan, and are not kept.',
+        'To make a document from a template and data, use render; for a web page by its address, url_to_pdf; for Markdown, markdown_to_pdf.',
         'Pass exactly one source: render_id, the render of a Word or PowerPoint template (output docx or pptx);',
         options.localFiles
           ? 'path, a file on this machine; or file_base64 with file_name.'
           : 'or file_base64 with file_name, the document itself.',
-        'Every call is a new render that counts units like a PDF; the Free plan cannot convert (Starter and above). The document is converted and not kept.',
+        'Every call is a new render that counts units like a PDF.',
       ].join(' '),
       inputSchema: {
         render_id: z
@@ -1609,7 +1874,7 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
           .string()
           .optional()
           .describe(
-            'Name of the document, e.g. report.xlsx; the type is read from the content',
+            'Name of the document, e.g. report.xlsx or page.html: a name ending in .html or .htm is printed by Chromium, any other goes to LibreOffice, which reads the type from the content',
           ),
         page_ranges: z
           .string()
@@ -1620,12 +1885,15 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
           .boolean()
           .optional()
           .describe(
-            'Landscape for spreadsheets and documents without their own page setup',
+            'Landscape pages: for HTML, and for spreadsheets and documents without their own page setup',
           ),
         single_page_sheets: z
           .boolean()
           .optional()
-          .describe('Each spreadsheet sheet on one page'),
+          .describe('Each spreadsheet sheet on one page; not for HTML'),
+        settings: settingsInput.describe(
+          `${SETTINGS_DESCRIPTION}. For an HTML file only: LibreOffice takes none`,
+        ),
         filename: z
           .string()
           .optional()
@@ -1643,6 +1911,7 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
           page_ranges,
           landscape,
           single_page_sheets,
+          settings,
           filename,
         } = args;
         const path = (args as { path?: string }).path;
@@ -1654,6 +1923,79 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
             new Error(
               'Pass exactly one of render_id, file_base64' +
                 (options.localFiles ? ' or path' : ''),
+            ),
+          );
+        if (file_base64 && !file_name)
+          return failure(new Error('file_name is required with file_base64'));
+        // plan 40, decision 5: an HTML file is a render that Chromium prints; the rest goes to LibreOffice
+        if (!render_id && isHtmlName(path ?? file_name)) {
+          if (single_page_sheets !== undefined)
+            return failure(
+              new Error(
+                'single_page_sheets is for spreadsheets; an HTML document takes its pages from its CSS',
+              ),
+            );
+          let bytes: Uint8Array;
+          let name: string;
+          if (path) {
+            const { readFile, stat } = await import('node:fs/promises');
+            const { basename } = await import('node:path');
+            if ((await stat(path)).size > CONVERT_LIMIT_BYTES)
+              return failure(
+                new Error(
+                  `${path} is larger than 20 MB, the limit for conversions`,
+                ),
+              );
+            bytes = new Uint8Array(await readFile(path));
+            name = basename(path);
+          } else {
+            bytes = Uint8Array.from(Buffer.from(file_base64!, 'base64'));
+            if (bytes.length === 0)
+              return failure(new Error('file_base64 is empty or not base64'));
+            if (bytes.length > CONVERT_LIMIT_BYTES)
+              return failure(
+                new Error(
+                  'The document is larger than 20 MB, the limit for conversions',
+                ),
+              );
+            name = file_name!;
+          }
+          // the hosted server runs in a Worker, which decodes UTF-8 alone (decision 8)
+          const decoded = decodeHtml(bytes, {
+            name,
+            utf8Only: !options.localFiles,
+          });
+          let html = decoded.text;
+          let sent: InlinedHtml | undefined;
+          if (path) {
+            // the files beside it go along, from its own folder and never above it (decision 7)
+            const { dirname } = await import('node:path');
+            sent = await inlineHtmlFiles(
+              html,
+              (await folderFiles(dirname(path))).html,
+            );
+            html = sent.html;
+          }
+          const notes = htmlNotes(decoded.from === 'guess', sent);
+          const merged = overlay(settings ?? {}, {
+            ...(page_ranges ? { pageRanges: page_ranges } : {}),
+            ...(landscape !== undefined ? { paper: { landscape } } : {}),
+          });
+          let render = await api().renders.create({
+            html,
+            output: 'pdf',
+            ...(Object.keys(merged).length > 0 ? { settings: merged } : {}),
+            filename: filename ?? `${name.replace(/\.[^.]+$/, '')}.pdf`,
+            meta: { source: 'mcp' },
+          });
+          if (render.status !== 'succeeded' && render.status !== 'failed')
+            render = await api().renders.waitFor(render.id);
+          return await renderResult(render, notes);
+        }
+        if (settings)
+          return failure(
+            new Error(
+              'settings apply to an HTML document; an office file or a render goes to LibreOffice, which takes page_ranges, landscape and single_page_sheets',
             ),
           );
         const convert = {
@@ -1681,10 +2023,6 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
             data = new Uint8Array(await readFile(path));
             name = file_name ?? basename(path);
           } else {
-            if (!file_name)
-              return failure(
-                new Error('file_name is required with file_base64'),
-              );
             data = Uint8Array.from(Buffer.from(file_base64!, 'base64'));
             if (data.length === 0)
               return failure(new Error('file_base64 is empty or not base64'));
@@ -1694,7 +2032,7 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
                   'The document is larger than 20 MB, the limit for conversions',
                 ),
               );
-            name = file_name;
+            name = file_name!;
           }
           render = await api().pdf.convert(
             { file: { data, name } },
