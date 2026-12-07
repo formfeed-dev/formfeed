@@ -159,7 +159,7 @@ describe("the playground's frame", () => {
       expect(script, other).not.toContain(other);
     // a visitor on a phone waits for this: 110 kB on 2026-12-01
     expect(brotliCompressSync(document).length / 1024).toBeLessThan(130);
-  });
+  }, 30_000);
 
   it('says once that it is ready, to its parent', () => {
     const { said } = frame();
@@ -277,7 +277,7 @@ describe('the pages frame', () => {
       expect(pages, other).not.toContain(other);
     // a visitor waits for it only once a document runs past its first page: 91 kB on 2026-12-02
     expect(brotliCompressSync(pages).length / 1024).toBeLessThan(110);
-  });
+  }, 30_000);
 
   it('says once that it is ready, to its parent', () => {
     const { said } = frame(scriptOf(pages));
@@ -291,7 +291,10 @@ describe('the pages frame', () => {
   });
 });
 
-describe('the frames for the other examples', () => {
+// The tests that compress a frame with brotli at its highest quality, as the frame goes over the
+// wire, have 30 s: the table below through this describe, the two above on their own. On GitHub's
+// hosted runners a frame with barcodes took up to 6 s, past Vitest's 5 s.
+describe('the frames for the other examples', { timeout: 30_000 }, () => {
   const ask = (name: string, change: Partial<VersionSource>) =>
     connected(scriptOf(documents.get(name) ?? '')).ask(request(change));
 
