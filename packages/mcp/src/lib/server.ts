@@ -415,7 +415,7 @@ const sourceParts = {
     .record(z.string(), z.unknown())
     .optional()
     .describe(
-      'Paper, margins, header, footer, fonts and the other settings, as get_template_source returns them; replaces the stored settings as a whole',
+      'Paper, margins, header, footer, fonts and the other settings, as get_template_source returns them; replaces the stored settings as a whole, except the design of the visual editor, which stays when you leave it out',
     ),
   sample_data: z
     .record(z.string(), z.unknown())
@@ -442,6 +442,22 @@ const sourceParts = {
     .optional()
     .describe('Partials the template includes (name → source)'),
 };
+
+/**
+ * The settings a draft of a stored template is saved with (plan 16 §4.5): the agent's, else those of
+ * the version it read. Settings replace the stored ones as a whole, so an agent that changed the
+ * paper and left out `design`, the visual editor's document it had no reason to copy, made a template
+ * of the canvas a code template without a word; the design of the version it read goes along
+ * instead. Taking a design off is a person's choice in the editor (Keep the code, Detach).
+ */
+function draftSettings(
+  given: Record<string, unknown> | undefined,
+  read: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (!given) return read;
+  if ('design' in given || !read || !('design' in read)) return given;
+  return { ...given, design: read['design'] };
+}
 
 /**
  * The app a person reviews a draft in: Formfeed's own for its API hosts, none for another API (a
@@ -753,7 +769,7 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
     {
       title: 'Read the source of a template',
       description:
-        "Returns what a template version is made of: the body markup (html), css, head, settings (paper, margins, header, footer, fonts), sample data, data sets, data schema, translations and partials, with the version's checksum. Call it before save_template to change a template the user named, and save what you edited with that checksum as base_checksum. Reads the latest version by default, the newest draft a change builds on; published reads what renders use. Word and PowerPoint templates are documents: for them it returns the settings and data, not the document. Read-only and free.",
+        "Returns what a template version is made of: the body markup (html), css, head, settings (paper, margins, header, footer, fonts), sample data, data sets, data schema, translations and partials, with the version's checksum. Call it before save_template to change a template the user named, and save what you edited with that checksum as base_checksum. A template made in Formfeed's visual editor carries its design in settings.design, from which the editor wrote html and css: leave settings.design as it is, and tell the user before you save a change to html or css, because Formfeed then opens the template as code until a person keeps the change or applies the design again, which undoes it. Reads the latest version by default, the newest draft a change builds on; published reads what renders use. Word and PowerPoint templates are documents: for them it returns the settings and data, not the document. Read-only and free.",
       inputSchema: {
         template: z
           .string()
@@ -950,7 +966,7 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
     {
       title: 'Save a template as a draft',
       description:
-        "Saves a template as a draft, never published: renders keep using the published version until a person publishes the draft in Formfeed. With template and base_checksum it saves a new version of that template: read it with get_template_source first, change what the user asked for, and pass only the parts you changed (the others are kept from the version you read). With new_template and html it creates a template whose version 1 is the draft. change_note says what changed; the person reads it before publishing. Returns the saved version, the check of the draft with its sample data (fix every error and save again) and review_url, the page where the person reviews and publishes it: hand that to the user. Needs an API key with template:write, or, for a signed-in agent, the person's permission under Account → Connected agents in Formfeed. Word and PowerPoint templates cannot be saved here. Free; a new template counts towards the plan's template limit.",
+        "Saves a template as a draft, never published: renders keep using the published version until a person publishes the draft in Formfeed. With template and base_checksum it saves a new version of that template: read it with get_template_source first, change what the user asked for, and pass only the parts you changed (the others are kept from the version you read). With new_template and html it creates a template whose version 1 is the draft. change_note says what changed; the person reads it before publishing. Returns the saved version, the check of the draft with its sample data (fix every error and save again) and review_url, the page where the person reviews and publishes it: hand that to the user. A design-stale warning says that the draft's html or css are no longer what the visual editor wrote from its design: tell the person, who chooses in Formfeed between your change and the design. Needs an API key with template:write, or, for a signed-in agent, the person's permission under Account → Connected agents in Formfeed. Word and PowerPoint templates cannot be saved here. Free; a new template counts towards the plan's template limit.",
       inputSchema: {
         template: z
           .string()
@@ -1068,7 +1084,7 @@ export function createFormfeedServer(options: ServerOptions): McpServer {
             html: args.html ?? base.html ?? '',
             css: args.css ?? base.css,
             head: args.head ?? base.head,
-            settings: args.settings ?? base.settings,
+            settings: draftSettings(args.settings, base.settings),
             sample_data: args.sample_data ?? base.sample_data,
             data_sets: args.data_sets ?? base.data_sets,
             data_schema:

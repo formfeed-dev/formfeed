@@ -5,6 +5,7 @@ import type { EngineId, RenderContext } from '../types';
 import {
   designOutputHash,
   designStarters,
+  designStateOf,
   emitDesign,
   googleFontsUrl,
   imageIsEmpty,
@@ -298,6 +299,31 @@ describe('parseDesign', () => {
       opacity: 1,
       x: -10000,
     });
+  });
+});
+
+describe('designStateOf', () => {
+  it('tells attached, stale, invalid and no design apart', () => {
+    const starter = designStarters.find((s) => s.id === 'article')!;
+    const emitted = emitDesign(starter.design, 'jinja2', starter.size);
+    const design = { ...starter.design, output: emitted.output };
+    expect(designStateOf(undefined, '', '').kind).toBe('none');
+    expect(designStateOf(null, '', '').kind).toBe('none');
+    expect(designStateOf(design, emitted.html, emitted.css)).toEqual({
+      kind: 'attached',
+      design,
+    });
+    expect(
+      designStateOf(design, `${emitted.html}<p>by hand</p>`, emitted.css).kind,
+    ).toBe('stale');
+    expect(designStateOf(design, emitted.html, `${emitted.css} `).kind).toBe(
+      'stale',
+    );
+    const invalid = designStateOf({ version: 7 }, '', '');
+    expect(invalid.kind).toBe('invalid');
+    expect(
+      invalid.kind === 'invalid' && invalid.problems.length,
+    ).toBeGreaterThan(0);
   });
 });
 

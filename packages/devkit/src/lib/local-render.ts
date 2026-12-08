@@ -3,14 +3,13 @@ import {
   analyzeOffice,
   defaultHelpers,
   defaultLimits,
-  designOutputHash,
+  designStateOf,
   flowDocument,
   getEngine,
   isOfficeKind,
   mergeSettings,
   officeTextParts,
   pagedDocument,
-  parseDesign,
   renderOffice,
   renderVersion,
   resolveUa,
@@ -88,16 +87,15 @@ export function diagnose(
  * design emitted, or the file is not a design. Warnings, since the template renders either way.
  */
 function designDiagnostic(tpl: LocalTemplate): LocalDiagnostic | null {
-  if (tpl.settings.design === undefined) return null;
-  const parsed = parseDesign(tpl.settings.design);
-  if (!parsed.design)
+  const state = designStateOf(tpl.settings.design, tpl.html, tpl.css);
+  if (state.kind === 'invalid')
     return {
       severity: 'warning',
       code: 'design-invalid',
-      message: `design.json is not a design the app can open (${parsed.problems.slice(0, 3).join('; ')}); the template opens as code`,
+      message: `design.json is not a design the app can open (${state.problems.slice(0, 3).join('; ')}); the template opens as code`,
       range: nowhere,
     };
-  if (parsed.design.output === designOutputHash(tpl.html, tpl.css)) return null;
+  if (state.kind !== 'stale') return null;
   return {
     severity: 'warning',
     code: 'design-stale',

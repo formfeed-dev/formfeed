@@ -14,6 +14,7 @@ export {
 } from './parse';
 export { emitDesign, type EmittedDesign } from './emit';
 export { designOutputHash } from './hash';
+export { designStateOf, type DesignState } from './state';
 export {
   genericFamily,
   googleFont,

@@ -37,6 +37,11 @@ const version = {
   data_schema: null,
   i18n: null,
 };
+/** The settings of `banner`, a template made in the visual editor (plan 16): its design rides along. */
+const bannerSettings = {
+  image: { width: 1200, height: 630 },
+  design: { version: 1, layers: [], output: '5d1f8a2c' },
+};
 /** What the validator said about a file that skips a heading level, delivered with `check: "report"`. */
 const verdict = {
   standard: 'PDF/UA-1',
@@ -331,6 +336,26 @@ function fakeApi(seenKeys: string[] = []) {
         environment: 'live',
       });
     if (call.path === '/v1/templates/invoice') return json(template);
+    if (call.path === '/v1/templates/banner')
+      return json({
+        ...template,
+        id: 'tpl_7',
+        slug: 'banner',
+        name: 'Banner',
+        kind: 'image',
+      });
+    if (call.path === '/v1/templates/banner/versions/latest')
+      return json({
+        ...version,
+        id: 'v7',
+        checksum: 'b',
+        settings: bannerSettings,
+      });
+    if (call.path === '/v1/templates/banner/versions' && call.method === 'POST')
+      return json(
+        { ...version, id: 'v8', number: 3, status: 'draft', checksum: 'b3' },
+        201,
+      );
     const validate = /^\/v1\/templates\/([^/]+)\/validate$/.exec(call.path);
     if (validate && call.method === 'POST') {
       // the API's check (POST /templates/{id}/validate): the data against the stored schema
@@ -1870,6 +1895,45 @@ describe('@formfeed/mcp', () => {
     expect(posts('/v1/templates/invoice/validate').at(-1)?.body).toEqual({
       version: 'latest',
     });
+    await close();
+  });
+
+  it('keeps the design of the visual editor when an agent’s settings leave it out (plan 16 §4.5)', async () => {
+    const api = fakeApi();
+    const { client, close } = await connectedClient(api.fetchImpl);
+    const save = async (args: Record<string, unknown>) => {
+      const saved = await client.callTool({
+        name: 'save_template',
+        arguments: {
+          template: 'banner',
+          base_checksum: 'b',
+          change_note: 'x',
+          ...args,
+        },
+      });
+      expect(saved.isError).toBeFalsy();
+    };
+    const square = { width: 1080, height: 1080 };
+    const theirs = { version: 1, layers: [], output: '0e9b47d1' };
+
+    // a new size, the design left out: the design of the version read goes along
+    await save({ settings: { image: square } });
+    // a design the agent sends is the agent's
+    await save({ settings: { image: square, design: theirs } });
+    // settings left out are the version's, design and all
+    await save({ html: '<h1>{{ title }}</h1>' });
+    expect(
+      api.calls
+        .filter(
+          (c) =>
+            c.method === 'POST' && c.path === '/v1/templates/banner/versions',
+        )
+        .map((c) => (c.body as { settings: unknown }).settings),
+    ).toEqual([
+      { image: square, design: bannerSettings.design },
+      { image: square, design: theirs },
+      bannerSettings,
+    ]);
     await close();
   });
 
