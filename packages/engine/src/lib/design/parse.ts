@@ -308,6 +308,8 @@ function readLayer(r: Reader, raw: unknown): DesignLayer | null {
         value: readBinding(r, v['value']),
         symbology: r.oneOf(v['symbology'], 'symbology', symbologies, 'code128'),
         showText: r.bool(v['showText'], true),
+        color: r.paint(v['color'] ?? { color: '#000000' }, 'color'),
+        background: r.paintOrNull(v['background'], 'background'),
       };
     default:
       r.problem('unknown layer type');

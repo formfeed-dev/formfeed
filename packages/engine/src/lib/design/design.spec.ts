@@ -186,6 +186,8 @@ const fixture: DesignDocument = {
       value: { text: '4006381333931' },
       symbology: 'ean13',
       showText: true,
+      color: { color: '#000000' },
+      background: null,
     },
   ],
 };
@@ -345,6 +347,38 @@ describe('emitDesign', () => {
     expect(jinja2).toContain('data:image/svg+xml');
     expect(liquid).toBe(jinja2);
     expect(handlebars).toBe(jinja2);
+  });
+
+  it('draws a barcode in its colours in every engine', async () => {
+    const ean = fixture.layers.find((layer) => layer.id === 'ean')!;
+    const coloured: DesignDocument = {
+      ...fixture,
+      layers: [
+        {
+          ...ean,
+          color: { brand: 'primary', fallback: '#336699' },
+          background: { color: '#fff7ed80' },
+        } as DesignLayer,
+      ],
+    };
+    const [jinja2, liquid, handlebars] = await Promise.all(
+      engines.map((engine) => renderedDesign(engine, coloured)),
+    );
+    const svg = decodeURIComponent(
+      /src="data:image\/svg\+xml;utf8,([^"]+)"/.exec(jinja2)?.[1] ?? '',
+    );
+    // a code is a picture, so a brand colour is its fallback there, as in a QR code
+    expect(svg).toContain('stroke="#336699"');
+    expect(svg).toContain(
+      '<rect width="100%" height="100%" fill="#fff7ed" fill-opacity="0.502" />',
+    );
+    expect(liquid).toBe(jinja2);
+    expect(handlebars).toBe(jinja2);
+    // black on nothing asks the helper for no colour, so the fixture's code is what it always was
+    for (const engine of engines)
+      expect(emitDesign(fixture, engine, size).html, engine).not.toMatch(
+        /barcode[^\n]*(color|background)/,
+      );
   });
 
   it('leaves out a layer whose showWhen path has no value', async () => {

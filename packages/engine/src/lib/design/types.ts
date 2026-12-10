@@ -130,6 +130,10 @@ export interface BarcodeLayer extends LayerBase {
   value: Binding;
   symbology: BarcodeSymbology;
   showText: boolean;
+  /** The bars and the digits; a design from before barcodes had colours reads as black. */
+  color: Paint;
+  /** Behind the code; `null` is transparent, which is how a design from before reads. */
+  background: Paint | null;
 }
 
 export type DesignLayer =

@@ -117,6 +117,8 @@ export function defaultLayer(
         value: { text: '4006381333931' },
         symbology: 'ean13',
         showText: true,
+        color: { color: '#000000' },
+        background: { color: '#ffffff' },
       };
   }
 }

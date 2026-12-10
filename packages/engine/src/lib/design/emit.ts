@@ -10,6 +10,7 @@ import {
 import { designOutputHash } from './hash';
 import { imageIsEmpty } from './layers';
 import type {
+  BarcodeLayer,
   Binding,
   CanvasSize,
   DesignDocument,
@@ -132,6 +133,7 @@ function layerHtml(layer: DesignLayer, engine: EngineId): string {
         ` src="${helperCall(engine, 'barcode', binding(layer.value, engine), {
           type: stringLiteral(engine, layer.symbology),
           text: layer.showText ? 'true' : 'false',
+          ...barcodeColours(engine, layer),
         })}" alt=""`,
       )}>`;
   }
@@ -304,6 +306,25 @@ function paint(p: Paint): string {
 /** Codes are drawn as images, so a brand colour becomes its fallback there. */
 function literalColour(p: Paint): string {
   return safeColour('brand' in p ? p.fallback : p.color);
+}
+
+/**
+ * A barcode's colours, written only where they are not the helper's own (black on nothing), so a
+ * design from before barcodes had colours writes the code it always did.
+ */
+function barcodeColours(
+  engine: EngineId,
+  layer: BarcodeLayer,
+): Record<string, string> {
+  const colour = literalColour(layer.color);
+  return {
+    ...(colour.toLowerCase() === '#000000'
+      ? {}
+      : { color: stringLiteral(engine, colour) }),
+    ...(layer.background
+      ? { background: stringLiteral(engine, literalColour(layer.background)) }
+      : {}),
+  };
 }
 
 function shadow(s: {

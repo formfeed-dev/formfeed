@@ -532,6 +532,17 @@ const helperCases: ParityCase[] = [
     expected: /^data:image\/svg\+xml;utf8,%3Csvg%20viewBox/,
   },
   {
+    name: 'barcode in colour',
+    data: {},
+    sources: {
+      jinja2: `{{ barcode('4006381333931', { type: 'ean13', color: '#336699', background: '#fff7ed' }) }}`,
+      liquid: `{{ '4006381333931' | barcode: type: 'ean13', color: '#336699', background: '#fff7ed' }}`,
+      handlebars: `{{barcode '4006381333931' type='ean13' color='#336699' background='#fff7ed'}}`,
+    },
+    expected:
+      /^data:image\/svg\+xml;utf8,%3Csvg%20viewBox[^]*fill%3D%22%23fff7ed%22[^]*stroke%3D%22%23336699%22/,
+  },
+  {
     // Liquid cannot build an object literal: a string input is the IBAN, the rest keyword arguments
     name: 'epcQr from the same payment in every engine',
     data: ledger,

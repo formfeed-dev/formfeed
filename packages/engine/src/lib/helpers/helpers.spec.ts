@@ -248,6 +248,36 @@ describe('code helpers', () => {
     );
   });
 
+  it('draws a barcode in the colours it is given', () => {
+    const svgOf = (options: Record<string, unknown>) =>
+      decodeURIComponent(call('barcode', 'R-2026-0001', options) as string);
+    // black is what it always was
+    expect(call('barcode', 'R-2026-0001', { color: '#000000' })).toBe(
+      call('barcode', 'R-2026-0001', {}),
+    );
+    const coloured = svgOf({ color: '#1F2937', background: 'fff7ed' });
+    expect(coloured).toContain(
+      '<rect width="100%" height="100%" fill="#fff7ed" />',
+    );
+    expect(coloured).toContain('stroke="#1f2937"');
+    expect(coloured).toContain('fill="#1f2937"');
+    expect(svgOf({ color: '#369' })).toContain('stroke="#336699"');
+    // bwip-js refuses an alpha channel, so the SVG draws it: the code's on a group around bars and
+    // digits, the background's on its rectangle
+    const faded = svgOf({ color: '#1f293780', background: '#fff7ed40' });
+    expect(faded).toContain(
+      '<rect width="100%" height="100%" fill="#fff7ed" fill-opacity="0.251" />',
+    );
+    expect(faded).toMatch(
+      /<g opacity="0\.502">\s*<path stroke="#1f2937"[^]*<\/g><\/svg>\s*$/,
+    );
+    // a background without any opacity is none
+    expect(svgOf({ background: '#ffffff00' })).not.toContain('<rect');
+    expect(() => call('barcode', 'R-2026-0001', { color: 'navy' })).toThrow(
+      'barcode: color must be a hex colour such as #1f2937, not "navy"',
+    );
+  });
+
   it('builds a valid EPC payload', () => {
     const payload = epcPayload({
       name: 'Fennlor Studio GmbH',

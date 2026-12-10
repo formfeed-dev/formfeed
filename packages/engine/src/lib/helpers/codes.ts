@@ -14,7 +14,80 @@ type BarcodeOptions = {
   width?: number;
   text?: boolean;
   scale?: number;
+  color?: string;
+  background?: string;
 };
+
+interface BarcodeColour {
+  hex: string;
+  alpha: number;
+}
+
+/**
+ * A barcode's colour as bwip-js takes it, with its opacity apart: bwip-js reads `#RGB` and
+ * `#RRGGBB`, refuses an alpha channel and reads eight digits without `#` as CMYK, while the design
+ * canvas's colour picker writes `#RRGGBBAA` once its transparency slider has moved. So the helper
+ * takes the forms the `qrcode` helper takes (with or without `#`, 3, 4, 6 or 8 digits) and the SVG
+ * draws the opacity (`barcodeOpacity`).
+ */
+function barcodeColour(
+  option: string,
+  value: unknown,
+): BarcodeColour | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const digits = /^#?([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(
+    String(value).trim(),
+  )?.[1];
+  if (!digits)
+    throw new Error(
+      `barcode: ${option} must be a hex colour such as #1f2937, not ${JSON.stringify(String(value))}`,
+    );
+  const full =
+    digits.length <= 4
+      ? [...digits].map((digit) => digit + digit).join('')
+      : digits;
+  return {
+    hex: `#${full.slice(0, 6).toLowerCase()}`,
+    alpha: full.length === 8 ? parseInt(full.slice(6), 16) / 255 : 1,
+  };
+}
+
+const opacityValue = (alpha: number): string =>
+  String(Number(alpha.toFixed(3)));
+
+/**
+ * The opacities bwip-js cannot write, added to its SVG: the background's on the rectangle it draws
+ * first, the code's on a group around the bars and the digits, which never overlap, so the group
+ * looks as each of them would with its own.
+ */
+function barcodeOpacity(
+  svg: string,
+  colour: BarcodeColour | undefined,
+  background: BarcodeColour | undefined,
+): string {
+  const start = svg.indexOf('>') + 1;
+  let head = svg.slice(0, start);
+  let rest = svg.slice(start);
+  const rect =
+    /^\s*<rect width="100%" height="100%" fill="#[0-9a-f]{6}" \/>/i.exec(
+      rest,
+    )?.[0];
+  if (rect) {
+    head +=
+      background && background.alpha < 1
+        ? rect.replace(
+            ' />',
+            ` fill-opacity="${opacityValue(background.alpha)}" />`,
+          )
+        : rect;
+    rest = rest.slice(rect.length);
+  }
+  if (colour && colour.alpha < 1) {
+    const end = rest.lastIndexOf('</svg>');
+    rest = `<g opacity="${opacityValue(colour.alpha)}">${rest.slice(0, end)}</g>${rest.slice(end)}`;
+  }
+  return head + rest;
+}
 
 /** Aligns spec names with bwip-js symbology ids. */
 const barcodeTypes: Record<string, string> = {
@@ -89,9 +162,9 @@ export const codeHelpers: HelperDefinition[] = [
     name: 'barcode',
     doc: {
       signature:
-        "barcode(value, { type = 'code128', height = 12, width, text = true, scale = 2 })",
+        "barcode(value, { type = 'code128', height = 12, width, text = true, scale = 2, color = '#000000', background })",
       description:
-        'Barcode (code128, ean13, ean8, upc, itf14, code39, datamatrix, pdf417) as an SVG data URI. Give the image an `alt` with the value it encodes.',
+        'Barcode (code128, ean13, ean8, upc, itf14, code39, datamatrix, pdf417) as an SVG data URI. `color` colours the bars and the digits, `background` fills the space behind them, which is transparent without it; both take a hex colour. Give the image an `alt` with the value it encodes.',
       examples: {
         jinja2: `<img src="{{ barcode(item.sku, { type: 'code128' }) }}" alt="Barcode {{ item.sku }}">`,
         liquid: `<img src="{{ item.sku | barcode: type: 'code128' }}" alt="Barcode {{ item.sku }}">`,
@@ -104,15 +177,26 @@ export const codeHelpers: HelperDefinition[] = [
       const bcid =
         barcodeTypes[String(o.type ?? 'code128').toLowerCase()] ?? 'code128';
       const text = codeText('barcode', value);
-      const svg = toSVG({
-        bcid,
-        text,
-        height: o.height ?? 12,
-        ...(o.width === undefined ? {} : { width: o.width }),
-        scale: o.scale ?? 2,
-        includetext: o.text !== false,
-        ...(ownTextLayout.has(bcid) ? {} : { textxalign: 'center' }),
-      });
+      const colour = barcodeColour('color', o.color);
+      // a background with no opacity at all is none, which is what bwip-js draws without one
+      const background = barcodeColour('background', o.background);
+      const backdrop =
+        background && background.alpha > 0 ? background : undefined;
+      const svg = barcodeOpacity(
+        toSVG({
+          bcid,
+          text,
+          height: o.height ?? 12,
+          ...(o.width === undefined ? {} : { width: o.width }),
+          scale: o.scale ?? 2,
+          includetext: o.text !== false,
+          ...(ownTextLayout.has(bcid) ? {} : { textxalign: 'center' }),
+          ...(colour ? { barcolor: colour.hex, textcolor: colour.hex } : {}),
+          ...(backdrop ? { backgroundcolor: backdrop.hex } : {}),
+        }),
+        colour,
+        backdrop,
+      );
       if (ctx.drawing)
         return ctx.drawing({ kind: 'svg', svg, alt: `Barcode ${text}` });
       return svgDataUri(svg);
