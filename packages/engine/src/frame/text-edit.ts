@@ -7,7 +7,8 @@
  * A click on an element marked `data-ff-edit` asks the editor (`formfeed:edit-request`); the editor
  * answers with the items to show (`formfeed:edit-begin`) or a refusal. While editing, text is typed
  * in place, chips are atomic, and Enter, Tab or leaving the element commit
- * (`formfeed:edit-commit`), Escape cancels. The frame never writes the template: it only sends what
+ * (`formfeed:edit-commit`), Escape cancels (on the design stage it commits too,
+ * `EditBegin.escape`). The frame never writes the template: it only sends what
  * the user typed. Ctrl+B, Ctrl+I and Ctrl+U format nothing here; on the design stage they are passed
  * on (`formfeed:edit-style`), where they switch the style of the whole layer. A session the editor
  * asks for is not opened once the user has left this window for the app (`formfeed:edit-cancel`):
@@ -51,6 +52,12 @@ export interface EditBegin {
   /** Shown beside the element while editing ("Changes all 12"). */
   note?: string;
   label?: string;
+  /**
+   * What Escape does: `cancel` (the default) throws the typed text away, `commit` keeps it like a
+   * click elsewhere. The canvas keeps it, since Ctrl+Z takes a text back there and losing a
+   * sentence to a key people press to "get out" was the worst surprise of the UX review.
+   */
+  escape?: 'cancel' | 'commit';
 }
 
 interface Session {
@@ -60,6 +67,7 @@ interface Session {
   allowBreaks: boolean;
   badge: HTMLElement | null;
   done: boolean;
+  escapeCommits: boolean;
 }
 
 const style = `
@@ -322,6 +330,7 @@ export function installTextEdit(
       allowBreaks: message.allowBreaks === true,
       badge: message.note ? badgeFor(element, String(message.note)) : null,
       done: false,
+      escapeCommits: message.escape === 'commit',
     };
     element.addEventListener('keydown', onKey);
     element.addEventListener('beforeinput', onBeforeInput);
@@ -437,7 +446,8 @@ export function installTextEdit(
     const key = event.key;
     if (key === 'Escape') {
       event.preventDefault();
-      cancel(true);
+      if (session?.escapeCommits) commit();
+      else cancel(true);
     } else if (key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       commit();
