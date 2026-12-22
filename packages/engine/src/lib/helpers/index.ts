@@ -7,8 +7,17 @@ import { logicHelpers } from './logic';
 import { DefaultHelperRegistry } from './registry';
 
 export { DefaultHelperRegistry } from './registry';
-export { escapeHtml, toDate, toNumber } from './format';
-export { EPC_MAX_BYTES, epcPayload, ibanChecksum, normaliseIban, qrSvg, svgDataUri, validateEpc } from '../codes';
+export { toDate } from './dates';
+export { escapeHtml, toNumber } from './format';
+export {
+  EPC_MAX_BYTES,
+  epcPayload,
+  ibanChecksum,
+  normaliseIban,
+  qrSvg,
+  svgDataUri,
+  validateEpc,
+} from '../codes';
 export type { EpcInput, EpcPayment, EpcProblem, QrOptions } from '../codes';
 export { chartMarkup, chartPayload, imageMarkup } from './document';
 export { officeUnsupported, officeUnsupportedHelpers } from './office';

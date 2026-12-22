@@ -97,6 +97,8 @@ describe('format helpers', () => {
       '7 September 2026 23:30 UTC',
       '7 September 2026 19:30 EDT',
       '8 September 2026 01:30 +0200',
+      '11:30 PM UTC 9/7/2026',
+      '09/07/2026 19:30 -04:00',
     ]) {
       expect(call('date', written, 'yyyy-MM-dd HH:mm'), written).toBe(
         '2026-09-08 01:30',
@@ -110,6 +112,112 @@ describe('format helpers', () => {
     expect(call('date', '7 September 2026 GMT', 'dd.MM. HH:mm')).toBe(
       '07.09. 02:00',
     );
+  });
+
+  it.each([
+    ['12.03.2026', '2026-03-12'],
+    ['31.12.2026', '2026-12-31'],
+    ['1.2.2026', '2026-02-01'],
+    ['12. 3. 2026', '2026-03-12'],
+    ['12.3.26', '2026-03-12'],
+    ['01.05.68', '1968-05-01'],
+    ['Do., 12.03.2026', '2026-03-12'],
+    ['Do 12.3.2026', '2026-03-12'],
+    ['12. März 2026', '2026-03-12'],
+    ['12.März 2026', '2026-03-12'],
+    ['12 MÄRZ 2026', '2026-03-12'],
+    ['12. Ma\u0308rz 2026', '2026-03-12'],
+    ['12. Mrz. 2026', '2026-03-12'],
+    ['15. Jänner 2026', '2026-01-15'],
+    ['3. Okt. 2026', '2026-10-03'],
+    ['Donnerstag, 24. Dezember 2026', '2026-12-24'],
+    ['Donnerstag, den 12. März 2026', '2026-03-12'],
+    ['den 12.03.2026', '2026-03-12'],
+    ['Mai 2026', '2026-05-01'],
+    ['März 2026', '2026-03-01'],
+    ['2026/03', '2026-03-01'],
+    ['12. April 2026 (Sonntag)', '2026-04-12'],
+    // the other languages the helper writes
+    ['12 février 2026', '2026-02-12'],
+    ['jeudi 12 mars 2026', '2026-03-12'],
+    ['12 maart 2026', '2026-03-12'],
+    ['12 agosto 2026', '2026-08-12'],
+    ['Tues 8 September 2026', '2026-09-08'],
+  ])('reads %s as that day in every timezone', (written, day) => {
+    for (const zone of ['America/Los_Angeles', 'Europe/Berlin', 'Asia/Tokyo'])
+      expect(call('date', written, 'yyyy-MM-dd HH:mm', zone), zone).toBe(
+        `${day} 00:00`,
+      );
+  });
+
+  it('reads every date and time as Intl writes it in German', () => {
+    const styles = ['short', 'medium', 'long', 'full'] as const;
+    for (const locale of ['de-DE', 'de-AT', 'de-CH'])
+      for (const dateStyle of styles)
+        for (let month = 0; month < 12; month++) {
+          const at = new Date(2026, month, month + 1, 9, 5, 0);
+          const write = (options: Intl.DateTimeFormatOptions) =>
+            new Intl.DateTimeFormat(locale, options).format(at);
+          const day = write({ dateStyle });
+          expect(call('date', day, 'M/d/yyyy'), day).toBe(
+            `${month + 1}/${month + 1}/2026`,
+          );
+          // a time without a zone is read as in the same date in ISO 8601
+          const iso = `2026-${String(month + 1).padStart(2, '0')}-${String(month + 1).padStart(2, '0')}T09:05`;
+          for (const timeStyle of ['short', 'medium'] as const) {
+            const time = write({ dateStyle, timeStyle });
+            for (const written of [time, `${time} Uhr`])
+              expect(call('dateAdd', written, 0, 'days'), written).toBe(
+                call('dateAdd', iso, 0, 'days'),
+              );
+          }
+        }
+  });
+
+  it.each([
+    'KW 12',
+    'KW 12/2026',
+    'Ende März 2026',
+    'Ende April 2026',
+    'bis 30. April 2026',
+    'ab 01.04.2026',
+    'März 26',
+    'April 26',
+    '1. September',
+    'Sonntag, 1. September',
+    '12.-14. April 2026',
+    '12. April 2026, 10:00-12:00',
+    'April - Juni 2026',
+    '31.02.2026',
+    '31 February 2026',
+    '12.13.2026',
+    '12.03.',
+    '12.5',
+    '12,5',
+    '12/24',
+    'Rechnung 2026',
+    '2026 Marketing',
+    'nach Vereinbarung',
+  ])('prints %s as it is', (written) => {
+    expect(call('date', written)).toBe(written);
+    expect(call('dateAdd', written, 14, 'days')).toBe(written);
+  });
+
+  it('gives up on a long text at once', () => {
+    for (const part of [
+      'Mo',
+      'den ',
+      '1',
+      '1.',
+      '1. ',
+      ' ',
+      '1:',
+      '(',
+      'März 2',
+    ])
+      expect(call('date', `Mo ${part.repeat(100_000)}x`)).toHaveLength(
+        `Mo ${part.repeat(100_000)}x`.length,
+      );
   });
 
   it('rounds as Jinja2 does, with the method as a third or a named argument', () => {
@@ -133,6 +241,9 @@ describe('format helpers', () => {
     expect(
       call('date', call('dateAdd', '2026-01-31', 1, 'month'), 'yyyy-MM-dd'),
     ).toBe('2026-02-28');
+    expect(
+      call('date', call('dateAdd', '31.12.2026', 14, 'days'), 'dd.MM.yyyy'),
+    ).toBe('14.01.2027');
   });
 
   it('spells numbers out', () => {

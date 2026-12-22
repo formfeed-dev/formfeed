@@ -1,7 +1,4 @@
-import { TZDate } from '@date-fns/tz';
-import { add, format as formatDate, isValid, parseISO } from 'date-fns';
-import { de, enGB, enUS, es, fr, it, nl } from 'date-fns/locale';
-import type { Locale as DateFnsLocale } from 'date-fns';
+import { add, format as formatDate } from 'date-fns';
 import { toCardinal as deWords } from 'n2words/de';
 import { toCardinal as enWords } from 'n2words/en';
 import { toCardinal as esWords } from 'n2words/es';
@@ -17,54 +14,11 @@ import {
 import { resolveTranslation } from '../translation';
 import type { HelperContext, HelperDefinition } from '../types';
 import { toNumber } from '../values';
+import { dateLocale, toDate } from './dates';
 import { officeUnsupported } from './office';
 
 // `toNumber` moved to `lib/values.ts` so the browser-only code entry can have it without date-fns
 export { toNumber };
-
-const dateLocales: Record<string, DateFnsLocale> = {
-  de,
-  en: enGB,
-  'en-GB': enGB,
-  'en-US': enUS,
-  fr,
-  es,
-  it,
-  nl,
-};
-
-function dateLocale(locale: string): DateFnsLocale {
-  return dateLocales[locale] ?? dateLocales[locale.split('-')[0] ?? ''] ?? enGB;
-}
-
-export function toDate(value: unknown, tz: string): Date | null {
-  if (value === 'now' || value === undefined || value === null || value === '')
-    return new TZDate(Date.now(), tz);
-  if (value instanceof Date) return new TZDate(value.getTime(), tz);
-  if (typeof value === 'number')
-    return new TZDate(value < 1e12 ? value * 1000 : value, tz);
-  if (typeof value === 'string') {
-    const text = value.trim();
-    const iso = parseISO(text);
-    const parsed = isValid(iso) ? iso : new Date(text);
-    if (!isValid(parsed)) return null;
-    // A date without a time is that day in the render timezone, however it is written ("2026-09-07",
-    // "7 September 2026", "09/07/2026"). Both parsers answer with midnight where the code runs, which
-    // is the day before further west.
-    const hasTime = isValid(iso)
-      ? /[TZ ]/i.test(text)
-      : /:|\b(?:utc?|gmt|z|[ecmp][sd]t)\b/i.test(text);
-    return hasTime
-      ? new TZDate(parsed.getTime(), tz)
-      : new TZDate(
-          parsed.getFullYear(),
-          parsed.getMonth(),
-          parsed.getDate(),
-          tz,
-        );
-  }
-  return null;
-}
 
 export function escapeHtml(value: string): string {
   return value
@@ -195,7 +149,7 @@ export const formatHelpers: HelperDefinition[] = [
     doc: {
       signature: 'date(value, format?, tz?, locale?)',
       description:
-        "Formats a date with date-fns tokens (e.g. 'dd.MM.yyyy', 'PPP'). Accepts ISO strings, epoch numbers and 'now'. A date without a time stays that day in every timezone.",
+        "Formats a date with date-fns tokens (e.g. 'dd.MM.yyyy', 'PPP'). Accepts ISO strings, written dates such as '12.03.2024' (day first) or '12 March 2024', epoch numbers and 'now'. A date without a time stays that day in every timezone. Any other text is printed as it is, also a date without its year.",
       examples: {
         jinja2: "{{ invoice.date | date('dd.MM.yyyy') }}",
         liquid: "{{ invoice.date | date: 'dd.MM.yyyy' }}",
