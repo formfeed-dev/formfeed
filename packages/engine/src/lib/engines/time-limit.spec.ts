@@ -97,6 +97,13 @@ const runaways: Array<{
     source:
       '{% for i in (1..20000) %}{% for j in (1..20000) %}{% endfor %}{% endfor %}',
   },
+  {
+    name: 'a loop whose condition lets nothing through',
+    engine: 'jinja2',
+    source:
+      '{% for i in rows %}{% for j in rows if j < 0 %}{% endfor %}{% endfor %}',
+    data: { rows },
+  },
 ];
 
 describe('a render that does not end stops at its time limit', () => {

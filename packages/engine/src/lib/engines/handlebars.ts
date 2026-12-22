@@ -73,15 +73,14 @@ function createInstance(ctx: RenderContext): HB {
       const hasHash = !!options?.hash && Object.keys(options.hash).length > 0;
       // `{{title}}` is ambiguous in Handlebars, and a registered helper wins over a field of the same
       // name: `{{date}}` printed today instead of the invoice date and `{{number}}` printed nothing.
-      // A bare mention without arguments reads the field when the current context has one.
-      if (
-        params.length === 0 &&
-        !hasHash &&
-        this !== null &&
-        this !== undefined &&
-        Object.prototype.hasOwnProperty.call(Object(this), name)
-      )
-        return (this as Record<string, unknown>)[name];
+      // A bare mention without arguments is the field, and nothing when there is none: today's date
+      // in place of a missing one looks right and is wrong. `{{pageBreak}}` needs no argument and
+      // stays a call.
+      if (params.length === 0 && !hasHash) {
+        const item = Object(this ?? {}) as Record<string, unknown>;
+        if (Object.prototype.hasOwnProperty.call(item, name)) return item[name];
+        if (!needsNoArgument(ctx.helpers, name)) return undefined;
+      }
       if (hasHash) params.push(options.hash);
       const result = fn(...params);
       return html ? new hb.SafeString(String(result ?? '')) : result;
@@ -241,10 +240,10 @@ function walk(node: Node | undefined, w: Walk): void {
       const bare =
         n.params.length === 0 && Object.keys(n.hash?.pairs ?? {}).length === 0;
       // A bare `{{date}}` reads the data field, as the runtime does (createInstance), so it is a
-      // variable for the schema and the data check. Only a helper that takes no arguments at all,
-      // like `{{pageBreak}}`, is a call without them.
+      // variable for the schema and the data check. Only a helper that needs none, like
+      // `{{pageBreak}}`, is a call without them.
       const isHelper =
-        !bare || builtinHelpers.has(name) || takesNoArguments(w.helpers, name);
+        !bare || builtinHelpers.has(name) || needsNoArgument(w.helpers, name);
       if (isHelper && path.type === 'PathExpression') {
         w.filters.push({
           name,
@@ -326,9 +325,14 @@ function walk(node: Node | undefined, w: Walk): void {
   }
 }
 
-/** `pageBreak()`: a helper whose signature has no parameters is called even when mentioned bare. */
-function takesNoArguments(helpers: HelperRegistry, name: string): boolean {
-  return /^\w+\(\)$/.test(helpers.get(name)?.doc.signature ?? '');
+/**
+ * `pageBreak()`, or a helper of your own such as `today(format?)`: one whose signature asks for no
+ * argument is called even when mentioned bare.
+ */
+function needsNoArgument(helpers: HelperRegistry, name: string): boolean {
+  const signature = helpers.get(name)?.doc.signature ?? '';
+  const parameters = /^\w+\((.*)\)$/.exec(signature)?.[1]?.split(',');
+  return !!parameters?.every((p) => !p.trim() || /[?=]/.test(p));
 }
 
 /**
@@ -417,7 +421,7 @@ export function analyzeHandlebars(
     forCheck,
     opts.sampleData,
     w.loopSources,
-    new Set([...builtinRoots, ...helpers.names()]),
+    builtinRoots,
   ).map((d) => ({
     ...d,
     message: d.message.replace(/"([^"]+)"/, (_, p: string) => `"${p}"`),

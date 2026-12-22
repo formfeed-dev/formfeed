@@ -53,6 +53,65 @@ describe('format helpers', () => {
     expect(call('date', 1788781842, 'yyyy')).toBe('2026');
   });
 
+  it('reads a date without a time as that day in the render timezone, however it is written', () => {
+    // It used to be midnight where the code runs, which is the day before further west and the day
+    // after further east. The zones lie so far apart that this fails on a machine in any of them.
+    const zones = [
+      'Pacific/Pago_Pago',
+      'America/New_York',
+      'UTC',
+      'Europe/Berlin',
+      'Pacific/Kiritimati',
+    ];
+    for (const written of [
+      '2026-09-07',
+      '20260907',
+      '2026-250',
+      '2026-9-7',
+      '2026/09/07',
+      '09/07/2026',
+      '7 September 2026',
+      '7 Sep 2026',
+      'September 7, 2026',
+      'Mon Sep 07 2026',
+      ' 2026-09-07 ',
+    ])
+      for (const zone of zones)
+        expect(
+          call('date', written, 'yyyy-MM-dd HH:mm', zone),
+          `${written} in ${zone}`,
+        ).toBe('2026-09-07 00:00');
+    for (const zone of zones) {
+      expect(call('date', '2026-09', 'yyyy-MM', zone)).toBe('2026-09');
+      expect(call('date', '2026', 'yyyy', zone)).toBe('2026');
+      expect(call('date', 'September 2026', 'yyyy-MM', zone)).toBe('2026-09');
+    }
+  });
+
+  it('keeps the moment a date names with a time and a zone', () => {
+    for (const written of [
+      '2026-09-07T23:30:00Z',
+      '2026-09-08T01:30:00+02:00',
+      '2026-09-07 23:30Z',
+      'Mon, 07 Sep 2026 23:30:00 GMT',
+      '7 September 2026 23:30 UTC',
+      '7 September 2026 19:30 EDT',
+      '8 September 2026 01:30 +0200',
+    ]) {
+      expect(call('date', written, 'yyyy-MM-dd HH:mm'), written).toBe(
+        '2026-09-08 01:30',
+      );
+      expect(
+        call('date', written, 'yyyy-MM-dd HH:mm', 'America/New_York'),
+        written,
+      ).toBe('2026-09-07 19:30');
+    }
+    // a zone alone names a moment as well: midnight there
+    expect(call('date', '7 September 2026 GMT', 'dd.MM. HH:mm')).toBe(
+      '07.09. 02:00',
+    );
+  });
+
   it('rounds as Jinja2 does, with the method as a third or a named argument', () => {
     expect(call('round', 2.345, 2)).toBe(2.35);
     expect(call('round', -2.5)).toBe(-3);

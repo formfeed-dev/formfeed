@@ -1,4 +1,8 @@
-import nunjucks, { type NunjucksNode } from 'nunjucks/browser/nunjucks.js';
+import nunjucks, {
+  type NunjucksContext,
+  type NunjucksFrame,
+  type NunjucksNode,
+} from 'nunjucks/browser/nunjucks.js';
 import { unavailableHelper } from '../unavailable';
 import {
   jinjaTags,
@@ -72,25 +76,30 @@ export const nunjucksBuiltinFilters = new Set([
   'urlize',
   'wordcount',
 ]);
-/** Jinja2's capitalised literals; Nunjucks parses them as names, the compat layer resolves them. */
-const jinjaLiterals = new Set(['True', 'False', 'None']);
+/** Jinja2's capitalised literals; Nunjucks parses them as names. */
+const jinjaLiterals = new Map<string, unknown>([
+  ['True', true],
+  ['False', false],
+  ['None', null],
+]);
+/** Names a template may read although the data does not hold them. */
 const builtinRoots = new Set([
   'loop',
   'caller',
+  'varargs',
+  'kwargs',
+  // the organisation's brand kit (spec 18), a global beside the data
+  'brand',
+  ...jinjaLiterals.keys(),
+]);
+/** What a template may call beside the helpers. Read without a call, such a name means the data. */
+const builtinFunctions = new Set([
   'super',
   'range',
   'cycler',
   'joiner',
   'lipsum',
-  'varargs',
-  'kwargs',
   'namespace',
-  // the organisation's brand kit (spec 18), a global beside the data
-  'brand',
-  // Jinja2's spelling of the literals, which the compat layer resolves at runtime
-  'True',
-  'False',
-  'None',
 ]);
 
 // --- Python compatibility (spec 05 §8) -------------------------------------------------------
@@ -180,6 +189,111 @@ function setNamespaceAttribute(
   target[String(key)] = value;
 }
 
+/**
+ * The value of a name that is read, not called. The helpers and functions such as `range` are globals,
+ * so that `{{ money(5) }}` can call them, and Nunjucks answers a name the data does not hold with the
+ * global: a missing `date`, `title` or `currency` printed the source code of the helper, and
+ * `{% if date %}` was true. Nor is a name the data's if only every JavaScript object has it.
+ */
+function readName(
+  context: NunjucksContext,
+  frame: NunjucksFrame,
+  name: string,
+): unknown {
+  const variable = frame.lookup(name);
+  if (variable !== undefined) return variable;
+  const { ctx, env } = context;
+  if (Object.prototype.hasOwnProperty.call(ctx, name)) return ctx[name];
+  if (jinjaLiterals.has(name)) return jinjaLiterals.get(name);
+  const value = Object.prototype.hasOwnProperty.call(env.globals, name)
+    ? env.globals[name]
+    : undefined;
+  return typeof value === 'function' ? undefined : value;
+}
+
+/** A value that prints as nothing: a missing one, null, or a method nobody called. */
+const isBlank = (v: unknown): boolean =>
+  v === undefined || v === null || typeof v === 'function';
+
+const isText = (v: unknown): boolean =>
+  typeof v === 'string' || v instanceof nunjucks.runtime.SafeString;
+
+/** `a ~ b`: what is missing adds nothing, where JavaScript writes "undefined" into the text. */
+const joinText = (a: unknown, b: unknown): string =>
+  `${isBlank(a) ? '' : a}${isBlank(b) ? '' : b}`;
+
+/**
+ * `a + b`: a sum, or text, which stays as it is when the other side is missing. A number that is
+ * missing still makes the sum NaN, and that stops the helpers which print numbers.
+ */
+function addValues(a: unknown, b: unknown): unknown {
+  if (isText(a) && isBlank(b)) return String(a);
+  if (isText(b) && isBlank(a)) return String(b);
+  return (a as number) + (b as number);
+}
+
+/**
+ * The items of `{% for a, b in list if … %}` that pass the condition. The loop runs over these, so
+ * `loop.index`, `loop.length` and `loop.last` count them alone and `{% else %}` runs when none is left.
+ */
+function filterLoop(
+  list: unknown,
+  names: number,
+  passes: (...values: unknown[]) => unknown,
+): unknown[] {
+  const keep = (values: unknown[]): boolean => {
+    tick();
+    return Boolean(passes(...values));
+  };
+  const items = nunjucks.runtime.fromIterator(list);
+  // two names over an object are its keys and values, which the loop reads from pairs just as well
+  if (names > 1 && !Array.isArray(items))
+    return Object.entries(items ?? {}).filter((pair) => keep(pair));
+  if (typeof items !== 'string' && !Array.isArray(items)) return [];
+  return [...items].filter((item: unknown) =>
+    keep(
+      names > 1
+        ? Array.from({ length: names }, (_, i) => (item as unknown[])[i])
+        : [item],
+    ),
+  );
+}
+
+/**
+ * `code[:3]`, `lines[1:4]`, `lines[-5:]` with Python's rules. Nunjucks answers text with a list of its
+ * characters, adds an empty item when the end lies past the list (`lines[:5]` of three), gives nothing
+ * when the start lies before it (`lines[-5:]` of three) and never ends with a step of zero.
+ */
+function sliceOf(
+  value: unknown,
+  start: unknown,
+  stop: unknown,
+  step: unknown,
+): unknown {
+  if (!isText(value) && !Array.isArray(value)) return undefined;
+  let items: ArrayLike<unknown> = Array.isArray(value) ? value : String(value);
+  // an emoji is one character for Python and two for JavaScript, and must not be cut in half
+  if (typeof items === 'string' && /[\ud800-\udfff]/.test(items))
+    items = [...items];
+  const by = Math.trunc(Number(step ?? 1)) || 0;
+  if (by === 0) throw new Error('slice step cannot be zero');
+  const low = by > 0 ? 0 : -1;
+  const high = by > 0 ? items.length : items.length - 1;
+  const bound = (given: unknown, open: number): number => {
+    const n = isBlank(given) ? Number.NaN : Number(given);
+    if (Number.isNaN(n)) return open;
+    const from = Math.ceil(n < 0 ? n + items.length : n);
+    return Math.min(Math.max(from, low), high);
+  };
+  const first = bound(start, by > 0 ? low : high);
+  const end = bound(stop, by > 0 ? high : low);
+  const out: unknown[] = [];
+  for (let i = first; by > 0 ? i < end : i > end; i += by) out.push(items[i]);
+  return Array.isArray(value)
+    ? out
+    : nunjucks.runtime.copySafeness(value, out.join(''));
+}
+
 const toList = (v: unknown): unknown[] =>
   Array.isArray(v)
     ? v
@@ -237,6 +351,22 @@ function runTest(
   const own = jinjaTests[name];
   if (own) return own(value, arg);
   return self.env.getTest(name).call(self, value, arg) === true;
+}
+
+/** `sort(case_sensitive=true)`: capitals before small letters, as Python compares text. */
+function sortByCodeUnit(
+  items: unknown[],
+  path: string | undefined,
+  direction: string,
+): unknown[] {
+  const of = (item: unknown) =>
+    (path === undefined ? item : attributeOf(item, path)) as string;
+  const sign = direction === 'desc' ? -1 : 1;
+  return [...items].sort((a, b) => {
+    const x = of(a);
+    const y = of(b);
+    return x < y ? -sign : x > y ? sign : 0;
+  });
 }
 
 /**
@@ -319,6 +449,45 @@ function installJinjaFilters(
     },
   );
 
+  const helperSort = lookup.getFilter('sort');
+  // sort(reverse=true), sort(attribute='name'), sort(false, false, 'age,name'); sort('name', 'desc')
+  // stays the helper
+  lookup.addFilter(
+    'sort',
+    function (this: FilterThis, value: unknown, ...args: unknown[]) {
+      const named = keywordArgs(args);
+      const p = named ? args.slice(0, -1) : args;
+      if (!named && typeof p[0] !== 'boolean')
+        return helperSort.call(this, value, ...args);
+      const byPath = p.length > 0 && typeof p[0] !== 'boolean';
+      const [reverse, caseSensitive, attribute] = byPath
+        ? [
+            named?.['reverse'] ?? String(p[1]).toLowerCase() === 'desc',
+            named?.['case_sensitive'],
+            p[0],
+          ]
+        : [
+            p[0] ?? named?.['reverse'],
+            p[1] ?? named?.['case_sensitive'],
+            p[2] ?? named?.['attribute'],
+          ];
+      const direction = reverse ? 'desc' : 'asc';
+      const paths = isBlank(attribute)
+        ? [undefined]
+        : String(attribute)
+            .split(',')
+            .map((path) => path.trim());
+      // the last attribute first: sorting keeps the order of equal items, so the first one decides
+      return paths.reduceRight<unknown>(
+        (items, path) =>
+          caseSensitive
+            ? sortByCodeUnit(toList(items), path, direction)
+            : helperSort.call(this, items, path, direction),
+        value,
+      );
+    },
+  );
+
   // selectattr('category', 'equalto', 'ROOF'); Nunjucks only knows the one-argument form
   const byAttribute = (keep: boolean) =>
     function (
@@ -398,6 +567,110 @@ function pythonRepr(v: unknown): string {
   return String(v);
 }
 
+/** The names a loop binds: `x`, or `k` and `v`. */
+const loopNames = (name: NunjucksNode): NunjucksNode[] =>
+  name.typename === 'Array' ? (name.children ?? []) : [name];
+
+/**
+ * `{% for line in lines if line.qty > 1 %}`: Jinja2 loops over the items that pass. Nunjucks reads
+ * `lines if line.qty > 1` as an inline `if` and asks it once, before there is a `line`: the loop printed
+ * nothing, or, with a condition such as `not line.hidden`, every item. In parentheses it is an inline
+ * `if` in Jinja2 too. Jinja2 refuses one with an `else`, which Nunjucks reads and which stays as it is.
+ */
+function installLoopFilter(): void {
+  const { compiler, nodes, parser } = nunjucks;
+  // a kind of inline `if`, so that the code generator takes it where an expression stands
+  const LoopFilter = nodes.InlineIf.extend('LoopFilter', {
+    fields: ['arr', 'name', 'cond'],
+  });
+  nodes.LoopFilter = LoopFilter;
+  const parseFor = parser.Parser.prototype.parseFor;
+  parser.Parser.prototype.parseFor = function () {
+    const loop = parseFor.call(this);
+    const list = loop['arr'] as NunjucksNode;
+    if (list.typename === 'InlineIf' && !list['else_'])
+      loop['arr'] = new LoopFilter(
+        list.lineno,
+        list.colno,
+        list['body'],
+        loop['name'],
+        list['cond'],
+      );
+    return loop;
+  };
+  Object.assign(nunjucks.runtime, { formfeedFilterLoop: filterLoop });
+  compiler.Compiler.prototype.compileLoopFilter = function (node, frame) {
+    // the condition sees the item under the loop's own names, and `loop` as the loop around has it
+    const inner = frame.push();
+    const ids = loopNames(node['name'] as NunjucksNode).map((name) => {
+      const id = this._tmpid();
+      inner.set(String(name.value), id);
+      return id;
+    });
+    this._emit('runtime.formfeedFilterLoop(');
+    this._compileExpression(node['arr'], frame);
+    this._emit(`, ${ids.length}, function(${ids.join(', ')}) { return `);
+    this._compileExpression(node['cond'], inner);
+    this._emit('; })');
+  };
+}
+
+/** Tells a name that is read from one that is called: see `readName`. */
+function installNames(): void {
+  const prototype = nunjucks.compiler.Compiler.prototype;
+  Object.assign(nunjucks.runtime, { formfeedReadName: readName });
+  const compileFunCall = prototype.compileFunCall;
+  prototype.compileFunCall = function (node, frame) {
+    (node['name'] as NunjucksNode)['called'] = true;
+    compileFunCall.call(this, node, frame);
+  };
+  const compileSymbol = prototype.compileSymbol;
+  prototype.compileSymbol = function (node, frame) {
+    if (node['called'] || frame.lookup(String(node.value)))
+      compileSymbol.call(this, node, frame);
+    else
+      this._emit(`runtime.formfeedReadName(context, frame, "${node.value}")`);
+  };
+}
+
+/**
+ * `a ~ b` and `a + b` through functions of ours, so that a missing value adds nothing to a text. The
+ * parser nests `a + b - c` as `a + (b - c)`, which the JavaScript written without parentheses read from
+ * left to right, as Python does; `leftToRight` keeps that order now that the operands are arguments.
+ */
+function installJoins(): void {
+  const prototype = nunjucks.compiler.Compiler.prototype;
+  const { nodes } = nunjucks;
+  Object.assign(nunjucks.runtime, {
+    formfeedAdd: addValues,
+    formfeedJoin: joinText,
+  });
+  const leftToRight = (
+    type: 'Add' | 'Concat',
+    fn: string,
+  ): typeof prototype.compileAdd =>
+    function (node, frame) {
+      const left = node['left'] as NunjucksNode;
+      const right = node['right'] as NunjucksNode;
+      if (right.typename === 'Add' || right.typename === 'Sub') {
+        const { lineno, colno } = node;
+        const first = new nodes[type](lineno, colno, left, right['left']);
+        this.compile(
+          new nodes[right.typename](lineno, colno, first, right['right']),
+          frame,
+        );
+        return;
+      }
+      this._emit(`runtime.${fn}(`);
+      this.compile(left, frame);
+      this._emit(', ');
+      this.compile(right, frame);
+      this._emit(')');
+    };
+  prototype.compileAdd = leftToRight('Add', 'formfeedAdd');
+  prototype.compileConcat = leftToRight('Concat', 'formfeedJoin');
+}
+
 let compatInstalled = false;
 function installCompat(): void {
   if (compatInstalled) return;
@@ -431,12 +704,21 @@ function installCompat(): void {
     else this.compile(node.body, frame);
     this._emitLine(');');
   };
+  installLoopFilter();
+  installNames();
+  installJoins();
   // `{{ values }}` prints a list or dict the way Python does (`[1, 2]`, `{'a': 1}`), which is what
-  // templates such as chart scripts (`"data": {{ values }}`) rely on; JavaScript would print `1,2`
+  // templates such as chart scripts (`"data": {{ values }}`) rely on; JavaScript would print `1,2`.
+  // A method that is not called (`{{ name.upper }}`, or `{{ order.items }}` of an order without items)
+  // prints nothing instead of its source code.
   const suppressValue = nunjucks.runtime.suppressValue;
   nunjucks.runtime.suppressValue = (val: unknown, autoescape: boolean) =>
     suppressValue(
-      Array.isArray(val) || isPlainObject(val) ? pythonRepr(val) : val,
+      isBlank(val)
+        ? ''
+        : Array.isArray(val) || isPlainObject(val)
+          ? pythonRepr(val)
+          : val,
       autoescape,
     );
   const original = nunjucks.runtime.memberLookup;
@@ -445,6 +727,8 @@ function installCompat(): void {
     val: unknown,
     ...rest: unknown[]
   ) => {
+    // three bounds instead of a key: `values[0:2]`
+    if (rest.length === 2) return sliceOf(obj, val, rest[0], rest[1]);
     // Sandbox: a template must not walk the prototype chain to the `Function` constructor and run
     // arbitrary JavaScript in the render process (server-side template injection, CWE-1336). Nunjucks
     // has no sandbox of its own — unlike LiquidJS's `ownPropertyOnly` and Handlebars with prototype
@@ -497,7 +781,6 @@ function installCompat(): void {
           ? (obj as Record<string, unknown>)[String(key)]
           : fallback;
     }
-    // the extra arguments are the bounds of a slice (`values[0:2]`)
     return original(obj, val, ...rest);
   };
   // The time limit is checked from inside the render (`tick` in limits.ts), because nothing outside
@@ -709,6 +992,7 @@ function walk(node: NunjucksNode | undefined, w: Walk): void {
       if (
         nameNode.typename === 'Symbol' &&
         (w.helpers.has(String(nameNode.value)) ||
+          builtinFunctions.has(String(nameNode.value)) ||
           builtinRoots.has(String(nameNode.value)))
       ) {
         const name = String(nameNode.value);
@@ -725,12 +1009,12 @@ function walk(node: NunjucksNode | undefined, w: Walk): void {
       return;
     }
     case 'For': {
-      const arr = node['arr'] as NunjucksNode;
+      const list = node['arr'] as NunjucksNode;
+      const filtered = list.typename === 'LoopFilter';
+      const arr = filtered ? (list['arr'] as NunjucksNode) : list;
       walk(arr, w);
       const source = pathOf(arr);
-      const nameNode = node['name'] as NunjucksNode;
-      const names =
-        nameNode.typename === 'Array' ? (nameNode.children ?? []) : [nameNode];
+      const names = loopNames(node['name'] as NunjucksNode);
       // `for line in group.items` inside `for group in groups` → groups.items
       const root = source?.path[0] ?? '';
       const items = !source
@@ -754,6 +1038,7 @@ function walk(node: NunjucksNode | undefined, w: Walk): void {
         });
       }
       w.scopes.push(scope);
+      if (filtered) walk(list['cond'] as NunjucksNode, w);
       walk(node['body'] as NunjucksNode, w);
       w.scopes.pop();
       walk(node['else_'] as NunjucksNode, w);
@@ -909,12 +1194,11 @@ export function analyzeJinja2(
       });
     }
   }
-  const builtin = new Set([...builtinRoots, ...helpers.names()]);
   const dataDiagnostics: Diagnostic[] = missingPathDiagnostics(
     w.variables,
     opts.sampleData,
     new Map(),
-    builtin,
+    builtinRoots,
   );
   return {
     variables: w.variables,

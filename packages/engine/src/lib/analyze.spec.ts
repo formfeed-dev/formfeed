@@ -26,13 +26,18 @@ describe('jinja2 analysis', () => {
         },
       },
     );
-    expect(a.diagnostics.map((d) => d.message)).toEqual(['"m.nope" is not present in the sample data']);
+    expect(a.diagnostics.map((d) => d.message)).toEqual([
+      '"m.nope" is not present in the sample data',
+    ]);
   });
 
   it('does not report the literals True, False and None as reads of the data', () => {
-    const a = engines.jinja2.analyze(`{{ s | truncate(55, True, '&hellip;') }}{% if x is None %}{{ False }}{% endif %}`, {
-      sampleData: { s: 'x', x: 1 },
-    });
+    const a = engines.jinja2.analyze(
+      `{{ s | truncate(55, True, '&hellip;') }}{% if x is None %}{{ False }}{% endif %}`,
+      {
+        sampleData: { s: 'x', x: 1 },
+      },
+    );
     expect(a.variables.map((v) => v.path.join('.'))).toEqual(['s', 'x']);
   });
 
@@ -120,7 +125,10 @@ describe('jinja2 analysis', () => {
       ['handlebars', `<img src="{{asset 'logo.png'}}">`],
     ] as const) {
       const a = engines[engine].analyze(source, { sampleData: sample });
-      expect(a.diagnostics.filter((d) => d.code === 'unavailable-helper'), engine).toEqual([]);
+      expect(
+        a.diagnostics.filter((d) => d.code === 'unavailable-helper'),
+        engine,
+      ).toEqual([]);
     }
   });
 
@@ -142,7 +150,9 @@ describe('jinja2 analysis', () => {
       'invoice.customer.name',
     ]);
     expect(
-      a.diagnostics.filter((d) => d.code === 'unknown-variable').map((d) => d.message),
+      a.diagnostics
+        .filter((d) => d.code === 'unknown-variable')
+        .map((d) => d.message),
     ).toEqual([
       '"company.iban" is not present in the sample data',
       '"total" is not present in the sample data',
@@ -182,7 +192,12 @@ describe('handlebars analysis', () => {
     const a = engines.handlebars.analyze(
       `{{title}} {{number}} vom {{date}} {{upper customer}}{{pageBreak}}`,
     );
-    expect(a.variables.map((v) => v.path.join('.'))).toEqual(['title', 'number', 'date', 'customer']);
+    expect(a.variables.map((v) => v.path.join('.'))).toEqual([
+      'title',
+      'number',
+      'date',
+      'customer',
+    ]);
     expect(a.filters.map((f) => f.name)).toEqual(['upper', 'pageBreak']);
   });
 

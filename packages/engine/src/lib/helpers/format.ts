@@ -44,15 +44,24 @@ export function toDate(value: unknown, tz: string): Date | null {
   if (typeof value === 'number')
     return new TZDate(value < 1e12 ? value * 1000 : value, tz);
   if (typeof value === 'string') {
-    const iso = parseISO(value);
-    if (isValid(iso)) {
-      // date-only strings are calendar dates in the render timezone, not UTC midnight
-      return /^\d{4}-\d{2}-\d{2}$/.test(value)
-        ? new TZDate(iso.getFullYear(), iso.getMonth(), iso.getDate(), tz)
-        : new TZDate(iso.getTime(), tz);
-    }
-    const parsed = new Date(value);
-    if (isValid(parsed)) return new TZDate(parsed.getTime(), tz);
+    const text = value.trim();
+    const iso = parseISO(text);
+    const parsed = isValid(iso) ? iso : new Date(text);
+    if (!isValid(parsed)) return null;
+    // A date without a time is that day in the render timezone, however it is written ("2026-09-07",
+    // "7 September 2026", "09/07/2026"). Both parsers answer with midnight where the code runs, which
+    // is the day before further west.
+    const hasTime = isValid(iso)
+      ? /[TZ ]/i.test(text)
+      : /:|\b(?:utc?|gmt|z|[ecmp][sd]t)\b/i.test(text);
+    return hasTime
+      ? new TZDate(parsed.getTime(), tz)
+      : new TZDate(
+          parsed.getFullYear(),
+          parsed.getMonth(),
+          parsed.getDate(),
+          tz,
+        );
   }
   return null;
 }
@@ -186,7 +195,7 @@ export const formatHelpers: HelperDefinition[] = [
     doc: {
       signature: 'date(value, format?, tz?, locale?)',
       description:
-        "Formats a date with date-fns tokens (e.g. 'dd.MM.yyyy', 'PPP'). Accepts ISO strings, epoch numbers and 'now'.",
+        "Formats a date with date-fns tokens (e.g. 'dd.MM.yyyy', 'PPP'). Accepts ISO strings, epoch numbers and 'now'. A date without a time stays that day in every timezone.",
       examples: {
         jinja2: "{{ invoice.date | date('dd.MM.yyyy') }}",
         liquid: "{{ invoice.date | date: 'dd.MM.yyyy' }}",

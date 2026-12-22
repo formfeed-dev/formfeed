@@ -14,9 +14,29 @@ declare module 'nunjucks/browser/nunjucks.js' {
     [field: string]: unknown;
   }
 
+  export interface NunjucksNodeClass {
+    new (lineno: number, colno: number, ...fields: unknown[]): NunjucksNode;
+    extend(name: string, properties: { fields: string[] }): NunjucksNodeClass;
+  }
+
+  /** The names a template has bound: to values at run time, to JavaScript variables while it compiles. */
+  export interface NunjucksFrame {
+    push(): NunjucksFrame;
+    set(name: string, value: unknown): void;
+    lookup(name: string): unknown;
+  }
+
+  /** What a render reads: a copy of its data, and the environment that holds the globals. */
+  export interface NunjucksContext {
+    ctx: Record<string, unknown>;
+    env: { globals: Record<string, unknown> };
+  }
+
   export interface NunjucksCompiler {
     _emit(code: string): void;
     _emitLine(code: string): void;
+    /** The name of a new variable in the generated code. */
+    _tmpid(): string;
     /** Throws a template error at a node's 0-based position. */
     fail(message: string, lineno?: number, colno?: number): never;
     _compileExpression(node: unknown, frame: unknown): void;
@@ -36,6 +56,10 @@ declare module 'nunjucks/browser/nunjucks.js' {
     runtime: typeof N.runtime & {
       memberLookup: (obj: unknown, val: unknown, ...rest: unknown[]) => unknown;
       suppressValue: (val: unknown, autoescape: boolean) => unknown;
+      /** A list from anything iterable; other values, text included, come back as they are. */
+      fromIterator: (value: unknown) => unknown;
+      /** `target` as safe text when `dest` is. */
+      copySafeness: (dest: unknown, target: string) => unknown;
       /** Every call a template makes (helpers, macros, `caller()`) goes through it. */
       callWrap: (
         obj: unknown,
@@ -45,8 +69,8 @@ declare module 'nunjucks/browser/nunjucks.js' {
       ) => unknown;
     };
     /**
-     * The code generator; patched for `not` precedence, namespace attributes, the time limit and
-     * regular expression literals (engines/jinja2.ts).
+     * The code generator; patched for `not` precedence, namespace attributes, loops with a condition,
+     * names, joined text, the time limit and regular expression literals (engines/jinja2.ts).
      */
     compiler: {
       Compiler: {
@@ -64,6 +88,32 @@ declare module 'nunjucks/browser/nunjucks.js' {
           compileLiteral(
             this: NunjucksCompiler,
             node: { value: unknown; lineno: number; colno: number },
+          ): void;
+          compileSymbol(
+            this: NunjucksCompiler,
+            node: NunjucksNode,
+            frame: NunjucksFrame,
+          ): void;
+          compileFunCall(
+            this: NunjucksCompiler,
+            node: NunjucksNode,
+            frame: NunjucksFrame,
+          ): void;
+          compileAdd(
+            this: NunjucksCompiler,
+            node: NunjucksNode,
+            frame: NunjucksFrame,
+          ): void;
+          compileConcat(
+            this: NunjucksCompiler,
+            node: NunjucksNode,
+            frame: NunjucksFrame,
+          ): void;
+          /** Ours: the list of a loop with a condition. */
+          compileLoopFilter(
+            this: NunjucksCompiler,
+            node: NunjucksNode,
+            frame: NunjucksFrame,
           ): void;
           /** Writes a loop step's `loop.*` bindings: every loop form calls it once per step. */
           _emitLoopBindings(
@@ -90,8 +140,17 @@ declare module 'nunjucks/browser/nunjucks.js' {
         extensions?: unknown[],
         opts?: Record<string, unknown>,
       ): NunjucksNode;
+      /** Patched for loops with a condition (engines/jinja2.ts). */
+      Parser: { prototype: { parseFor(this: unknown): NunjucksNode } };
     };
-    nodes: Record<string, unknown>;
+    nodes: {
+      InlineIf: NunjucksNodeClass;
+      Add: NunjucksNodeClass;
+      Concat: NunjucksNodeClass;
+      Sub: NunjucksNodeClass;
+      /** Ours: the list of a loop with a condition. */
+      LoopFilter: NunjucksNodeClass;
+    };
   }
 
   const nunjucks: NunjucksModule;

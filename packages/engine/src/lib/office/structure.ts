@@ -9,9 +9,9 @@ import { decodeText, escapeText, tokenize, type XmlToken } from './xml';
  *
  * The rewrite happens on the part's XML before it becomes template text: the paragraph or row is
  * replaced by a `<ff:tag>` element holding only the tag. `toTemplateSource` reads that element's text
- * like a text element, and `fromTemplateOutput` removes the element again after rendering. Structure
- * the file format needs survives: a paragraph that carries a section break stays (empty), and a cell
- * never ends up without a paragraph.
+ * like a text element, and `fromTemplateOutput` removes the element again after rendering. A paragraph
+ * that carries a section break stays, empty. What else the file format needs depends on what the tags
+ * leave behind, and is put right after the render (`removeEmptyTables`, `endWithParagraph`).
  */
 export const STRUCTURAL_ELEMENT = 'ff:tag';
 
@@ -44,23 +44,41 @@ type Role = 'open' | 'close' | 'middle' | 'single';
 const PARAGRAPH = new Set(['w:p', 'a:p']);
 const ROW = new Set(['w:tr', 'a:tr']);
 const CELL = new Set(['w:tc', 'a:tc']);
-/** Elements that must hold at least one paragraph: Word cells and text boxes, PowerPoint text bodies. */
+/** Elements that must end with a paragraph: Word cells and text boxes, PowerPoint text bodies. */
 const BODIES = new Set(['w:tc', 'w:txbxContent', 'p:txBody', 'a:txBody']);
 const TEXT = new Set(['w:t', 'a:t']);
-const CONTENT = new Set(['w:drawing', 'w:pict', 'w:object', 'w:fldChar', 'w:fldSimple', 'w:br', 'w:tab', 'w:sym', 'a:br', 'a:fld', 'w:footnoteReference', 'w:endnoteReference']);
+const CONTENT = new Set([
+  'w:drawing',
+  'w:pict',
+  'w:object',
+  'w:fldChar',
+  'w:fldSimple',
+  'w:br',
+  'w:tab',
+  'w:sym',
+  'a:br',
+  'a:fld',
+  'w:footnoteReference',
+  'w:endnoteReference',
+]);
 
-const JINJA_OPEN = /^(for|if|unless|case|capture|raw|with|macro|call|filter|block|tablerow|comment|autoescape)\b/;
-const JINJA_CLOSE = /^end(for|if|unless|case|capture|raw|with|macro|call|filter|block|tablerow|comment|autoescape)\b/;
+const JINJA_OPEN =
+  /^(for|if|unless|case|capture|raw|with|macro|call|filter|block|tablerow|comment|autoescape)\b/;
+const JINJA_CLOSE =
+  /^end(for|if|unless|case|capture|raw|with|macro|call|filter|block|tablerow|comment|autoescape)\b/;
 const JINJA_MIDDLE = /^(else|elif|elsif|when)\b/;
 
 /** What a tag does to structure, or null when the text is not exactly one tag. */
-export function blockRole(text: string): { role: Role; keyword: string } | null {
+export function blockRole(
+  text: string,
+): { role: Role; keyword: string } | null {
   const t = text.trim();
   let m = /^\{%-?\s*([\s\S]*?)\s*-?%\}$/.exec(t);
   if (m && !t.slice(2, -2).includes('%}')) {
     const body = m[1] ?? '';
     const word = /^\w+/.exec(body)?.[0] ?? '';
-    if (JINJA_CLOSE.test(body)) return { role: 'close', keyword: word.slice(3) };
+    if (JINJA_CLOSE.test(body))
+      return { role: 'close', keyword: word.slice(3) };
     if (JINJA_OPEN.test(body)) return { role: 'open', keyword: word };
     if (JINJA_MIDDLE.test(body)) return { role: 'middle', keyword: word };
     return { role: 'single', keyword: word };
@@ -70,15 +88,22 @@ export function blockRole(text: string): { role: Role; keyword: string } | null 
   if (m && t.indexOf('}}') === t.length - 2) {
     const sigil = m[1] ?? '';
     const word = m[2] ?? '';
-    if (sigil === '#' || (sigil === '^' && word)) return { role: 'open', keyword: word };
+    if (sigil === '#' || (sigil === '^' && word))
+      return { role: 'open', keyword: word };
     if (sigil === '/') return { role: 'close', keyword: word };
-    if ((sigil === '^' && !word) || word === 'else') return { role: 'middle', keyword: 'else' };
+    if ((sigil === '^' && !word) || word === 'else')
+      return { role: 'middle', keyword: 'else' };
   }
   return null;
 }
 
 /** Loops copy what is between their tags; these references cannot be copied (spec 22 §4.3 step 7). */
-const REFERENCES = new Set(['w:footnoteReference', 'w:endnoteReference', 'w:commentRangeStart', 'w:commentReference']);
+const REFERENCES = new Set([
+  'w:footnoteReference',
+  'w:endnoteReference',
+  'w:commentRangeStart',
+  'w:commentReference',
+]);
 const LOOPS = new Set(['for', 'each', 'tablerow']);
 
 /**
@@ -97,7 +122,8 @@ export function dropTaggedFallbacks(xml: string, part?: string): string {
       let text = '';
       for (; j < tokens.length && depth > 0; j++) {
         const u = tokens[j]!;
-        if (u.kind === 'open' && u.name === 'mc:Fallback' && !u.selfClosing) depth++;
+        if (u.kind === 'open' && u.name === 'mc:Fallback' && !u.selfClosing)
+          depth++;
         else if (u.kind === 'close' && u.name === 'mc:Fallback') depth--;
         else if (u.kind === 'text') text += decodeText(u.raw);
       }
@@ -118,7 +144,10 @@ export function applyStructure(xml: string, part: string): StructuredPart {
   const diagnostics: OfficeDiagnostic[] = [];
 
   // Paragraphs that are exactly one block tag and nothing else.
-  const structural = new Map<Span, { info: ParagraphInfo; role: Role; keyword: string; tag: string }>();
+  const structural = new Map<
+    Span,
+    { info: ParagraphInfo; role: Role; keyword: string; tag: string }
+  >();
   for (const info of paragraphs) {
     if (info.hasContent) continue;
     const tag = undoAutocorrect(info.text);
@@ -134,7 +163,9 @@ export function applyStructure(xml: string, part: string): StructuredPart {
     const cell = ancestor(span, CELL);
     const row = cell && ancestor(cell, ROW);
     if (!row) continue;
-    const others = paragraphs.filter((p) => p.span !== span && isInside(p.span, row));
+    const others = paragraphs.filter(
+      (p) => p.span !== span && isInside(p.span, row),
+    );
     if (others.every((p) => p.text.trim() === '' && !p.hasContent)) {
       replacedRows.set(row, s.tag);
       rowOf.set(span, row);
@@ -143,16 +174,32 @@ export function applyStructure(xml: string, part: string): StructuredPart {
 
   // The element a tag stands in for decides its parent; opening and closing tags must share it.
   const unitOf = (span: Span) => rowOf.get(span) ?? span;
-  const stack: Array<{ keyword: string; parent: Span | null; paragraph: number; tag: string; after: number }> = [];
-  for (const [span, s] of [...structural].sort((a, b) => a[0].start - b[0].start)) {
+  const stack: Array<{
+    keyword: string;
+    parent: Span | null;
+    paragraph: number;
+    tag: string;
+    after: number;
+  }> = [];
+  for (const [span, s] of [...structural].sort(
+    (a, b) => a[0].start - b[0].start,
+  )) {
     const parent = unitOf(span).parent;
     if (s.role === 'open')
-      stack.push({ keyword: s.keyword, parent, paragraph: s.info.number, tag: s.tag, after: unitOf(span).end });
+      stack.push({
+        keyword: s.keyword,
+        parent,
+        paragraph: s.info.number,
+        tag: s.tag,
+        after: unitOf(span).end,
+      });
     else if (s.role === 'close' || s.role === 'middle') {
       const open = s.role === 'close' ? stack.pop() : stack.at(-1);
       if (open && s.role === 'close' && LOOPS.has(open.keyword)) {
         const body = tokens.slice(open.after, unitOf(span).start);
-        const reference = body.find((t) => t.kind === 'open' && REFERENCES.has(t.name));
+        const reference = body.find(
+          (t) => t.kind === 'open' && REFERENCES.has(t.name),
+        );
         if (reference && reference.kind === 'open')
           diagnostics.push({
             severity: 'error',
@@ -177,28 +224,21 @@ export function applyStructure(xml: string, part: string): StructuredPart {
 
   // Replacements over token ranges.
   const replacements: Array<{ start: number; end: number; text: string }> = [];
-  const element = (tag: string) => `<${STRUCTURAL_ELEMENT}>${escapeText(tag)}</${STRUCTURAL_ELEMENT}>`;
-  for (const [row, tag] of replacedRows) replacements.push({ start: row.start, end: row.end, text: element(tag) });
-  const cellsEmptied = new Map<Span, number>();
+  const element = (tag: string) =>
+    `<${STRUCTURAL_ELEMENT}>${escapeText(tag)}</${STRUCTURAL_ELEMENT}>`;
+  for (const [row, tag] of replacedRows)
+    replacements.push({ start: row.start, end: row.end, text: element(tag) });
   for (const [span, s] of structural) {
     if (rowOf.has(span)) continue;
     const keep = s.info.sectionProperties;
     let text = element(s.tag);
     // A section break stays where it is: an opening tag goes after it, anything else before it.
-    if (keep) text = s.role === 'open' ? `<w:p>${keep}</w:p>${text}` : `${text}<w:p>${keep}</w:p>`;
+    if (keep)
+      text =
+        s.role === 'open'
+          ? `<w:p>${keep}</w:p>${text}`
+          : `${text}<w:p>${keep}</w:p>`;
     replacements.push({ start: span.start, end: span.end, text });
-    // the element that must keep a paragraph: a Word cell, or a PowerPoint text body
-    const holder = span.parent && BODIES.has(span.parent.name) ? span.parent : null;
-    if (holder && !keep) cellsEmptied.set(holder, (cellsEmptied.get(holder) ?? 0) + 1);
-  }
-  // A cell or text body whose every paragraph was a tag gets an empty one, or Word and PowerPoint
-  // refuse the file. The empty paragraph goes last, after any properties the element starts with.
-  for (const [holder, emptied] of cellsEmptied) {
-    const total = paragraphs.filter((p) => p.span.parent === holder).length;
-    if (emptied >= total) {
-      const empty = holder.name.startsWith('w:') ? '<w:p/>' : '<a:p/>';
-      replacements.push({ start: holder.end, end: holder.end - 1, text: empty });
-    }
   }
 
   return { xml: rewrite(tokens, replacements), diagnostics };
@@ -214,7 +254,10 @@ export function removeEmptyTables(xml: string): string {
   const root = buildSpans(tokens);
   const drop: Array<{ start: number; end: number; text: string }> = [];
   const walk = (span: Span) => {
-    if ((span.name === 'w:tbl' || span.name === 'a:tbl') && !span.children.some((c) => ROW.has(c.name))) {
+    if (
+      (span.name === 'w:tbl' || span.name === 'a:tbl') &&
+      !span.children.some((c) => ROW.has(c.name))
+    ) {
       let target: Span = span;
       for (let p = span.parent; p && span.name === 'a:tbl'; p = p.parent)
         if (p.name === 'p:graphicFrame') {
@@ -230,14 +273,52 @@ export function removeEmptyTables(xml: string): string {
   return drop.length ? rewrite(tokens, drop) : xml;
 }
 
+/**
+ * Word refuses a file with a table cell that does not end with a paragraph, and PowerPoint one with a
+ * text body that has none. A condition that is false or a loop over an empty list leaves such a cell,
+ * and so does a nested table whose closing tag was the paragraph after it: they get an empty paragraph.
+ */
+export function endWithParagraph(xml: string): string {
+  if (!/<(?:w:tc|w:txbxContent|[ap]:txBody)[ >]/.test(xml)) return xml;
+  let out = '';
+  // whether the part, which needs none, and each open cell or text body still lack their last paragraph
+  const lacking = [false];
+  for (const token of tokenize(xml)) {
+    if (token.kind === 'open') {
+      if (PARAGRAPH.has(token.name)) lacking[lacking.length - 1] = false;
+      else if (token.name === 'w:tbl') lacking[lacking.length - 1] = true;
+      else if (BODIES.has(token.name) && !token.selfClosing) lacking.push(true);
+    } else if (
+      token.kind === 'close' &&
+      BODIES.has(token.name) &&
+      lacking.pop()
+    )
+      out += token.name.startsWith('w:') ? '<w:p/>' : '<a:p/>';
+    out += token.raw;
+  }
+  return out;
+}
+
 /** Builds the element tree; `start`/`end` are token indexes of the open and close tags. */
 export function buildSpans(tokens: XmlToken[]): Span {
-  const root: Span = { name: '#root', start: -1, end: tokens.length, parent: null, children: [] };
+  const root: Span = {
+    name: '#root',
+    start: -1,
+    end: tokens.length,
+    parent: null,
+    children: [],
+  };
   const stack: Span[] = [root];
   tokens.forEach((token, index) => {
     if (token.kind === 'open') {
       const parent = stack.at(-1)!;
-      const span: Span = { name: token.name, start: index, end: index, parent, children: [] };
+      const span: Span = {
+        name: token.name,
+        start: index,
+        end: index,
+        parent,
+        children: [],
+      };
       parent.children.push(span);
       if (!token.selfClosing) stack.push(span);
     } else if (token.kind === 'close') {
@@ -265,8 +346,15 @@ function collectParagraphs(tokens: XmlToken[], root: Span): ParagraphInfo[] {
         } else if (t.kind === 'close' && TEXT.has(t.name)) inText = false;
         else if (t.kind === 'text' && inText) text += decodeText(t.raw);
       }
-      if (sectionProperties !== null) sectionProperties = propertiesOf(tokens, span);
-      out.push({ span, number: out.length + 1, text, hasContent, sectionProperties });
+      if (sectionProperties !== null)
+        sectionProperties = propertiesOf(tokens, span);
+      out.push({
+        span,
+        number: out.length + 1,
+        text,
+        hasContent,
+        sectionProperties,
+      });
     }
     for (const child of span.children) walk(child);
   };
@@ -294,7 +382,10 @@ function isInside(span: Span, container: Span): boolean {
 }
 
 /** Joins the tokens back, with the token ranges replaced; an empty range inserts before `start`. */
-export function rewrite(tokens: XmlToken[], replacements: Array<{ start: number; end: number; text: string }>): string {
+export function rewrite(
+  tokens: XmlToken[],
+  replacements: Array<{ start: number; end: number; text: string }>,
+): string {
   const byStart = new Map<number, Array<{ end: number; text: string }>>();
   for (const r of replacements) {
     const list = byStart.get(r.start) ?? [];

@@ -189,8 +189,9 @@ function createLiquid(ctx: RenderContext): Liquid {
     extname: '',
     root: [''],
     fs: partialFs(ctx.partials),
-    // scope data shadows globals, so `data.brand` still wins
-    globals: ctx.brand ? { brand: ctx.brand } : {},
+    // Scope data shadows globals, so `data.brand` still wins. LiquidJS answers a `size` that the data
+    // does not hold with the number of the globals, unless they have one.
+    globals: { size: undefined, ...(ctx.brand && { brand: ctx.brand }) },
     renderLimit: ctx.limits.ms,
     memoryLimit: ctx.limits.outputBytes * 4,
     parseLimit: 2_000_000,
@@ -436,7 +437,7 @@ export function analyzeLiquid(
     variables,
     opts.sampleData,
     loopSources,
-    new Set([...builtinRoots, ...helpers.names()]),
+    builtinRoots,
   );
   return {
     variables,

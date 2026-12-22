@@ -1,7 +1,7 @@
 import { EngineSyntaxError } from './errors';
 import { engineIds, engines } from './engines';
-import { defaultHelpers } from './helpers';
-import type { EngineId, RenderContext } from './types';
+import { createHelperRegistry, defaultHelpers } from './helpers';
+import type { EngineId, HelperDefinition, RenderContext } from './types';
 
 /**
  * Parity harness (plan 00 week 3, MVP checklist: 40 documents × 3 engines): the same document
@@ -718,6 +718,89 @@ describe('every helper is exercised by a parity case', () => {
         true,
       );
     });
+});
+
+describe('a name that the data does not hold', () => {
+  // words of the languages themselves
+  const operators = new Set(['and', 'or', 'not']);
+  // `{{pageBreak}}` takes no arguments, so in Handlebars its name alone is the call
+  const calledBare = (id: EngineId, name: string) =>
+    id === 'handlebars' &&
+    /^\w+\(\)$/.test(defaultHelpers().get(name)?.doc.signature ?? '');
+  const names = (id: EngineId) =>
+    defaultHelpers()
+      .names()
+      .filter((name) => !operators.has(name) && !calledBare(id, name));
+
+  for (const id of engineIds) {
+    it(`prints nothing, although a helper has the same name [${id}]`, async () => {
+      const printed: string[] = [];
+      for (const name of names(id)) {
+        const tpl = engines[id].compile(`{{ ${name} }}`);
+        const out = await engines[id].render(tpl, {}, context(undefined, id));
+        if (out !== '') printed.push(`${name}: ${out.slice(0, 60)}`);
+      }
+      expect(printed).toEqual([]);
+    });
+
+    it(`is reported as missing from the sample data [${id}]`, () => {
+      const silent = names(id).filter(
+        (name) =>
+          engines[id]
+            .analyze(`{{ ${name} }}`, { sampleData: { other: 1 } })
+            .diagnostics.map((d) => d.message)
+            .join() !== `"${name}" is not present in the sample data`,
+      );
+      expect(silent).toEqual([]);
+    });
+  }
+
+  it('is not looked for around the item of a loop in Handlebars, nor filled in by the helper', async () => {
+    const tpl = engines.handlebars.compile(
+      '{{#each lines}}[{{date}}|{{../date}}]{{/each}}',
+    );
+    const data = { date: '2026-09-07', lines: [{}, { date: 'own' }] };
+    expect(
+      await engines.handlebars.render(
+        tpl,
+        data,
+        context(undefined, 'handlebars'),
+      ),
+    ).toBe('[|2026-09-07][own|2026-09-07]');
+  });
+
+  it('is a call in Handlebars when it names a helper of your own that needs no argument', async () => {
+    const own = (name: string, signature: string): HelperDefinition => ({
+      name,
+      doc: {
+        signature,
+        description: name,
+        examples: { jinja2: '', liquid: '', handlebars: '' },
+        category: 'format',
+      },
+      fn: (_ctx, value?) => `${name}(${value ?? ''})`,
+    });
+    const helpers = createHelperRegistry([
+      own('today', "today(format?, locale = 'de')"),
+      own('shout', 'shout(text, mark?)'),
+    ]);
+    const source = '{{today}}|{{shout}}|{{shout "a"}}';
+    const tpl = engines.handlebars.compile(source);
+    expect(
+      await engines.handlebars.render(
+        tpl,
+        {},
+        { ...context(undefined, 'handlebars'), helpers },
+      ),
+    ).toBe('today()||shout(a)');
+    const analysis = engines.handlebars.analyze(source, {
+      sampleData: { other: 1 },
+      helpers,
+    });
+    expect(analysis.diagnostics.map((d) => d.message)).toEqual([
+      '"shout" is not present in the sample data',
+    ]);
+  });
 });
 
 describe('syntax errors carry a position', () => {
