@@ -16,7 +16,7 @@
        bumps it here, in FormfeedClient.Version and in tools/publish/packages.mjs. -->
   <PropertyGroup>
     <PackageId>Formfeed</PackageId>
-    <Version>0.3.36</Version>
+    <Version>0.3.37</Version>
     <Authors>Formfeed</Authors>
     <Company>Formfeed</Company>
     <Product>Formfeed</Product>
@@ -45,8 +45,8 @@
   </PropertyGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
-    <PackageReference Include="System.Text.Json" Version="10.0.15" />
-    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.15" />
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
