@@ -1,6 +1,6 @@
 # Formfeed for Activepieces
 
-[Formfeed](https://formfeed.dev/?utm_source=activepieces) turns HTML templates into PDFs, images, Word and PowerPoint documents through one API. This piece renders a document from a template in any Activepieces flow, hands the file to the next step, fills, redacts, splits and compresses the PDFs you already have, and starts flows when a render or a batch finishes.
+[Formfeed](https://formfeed.dev/?utm_source=activepieces) creates PDFs and images from HTML templates, and fills Word and PowerPoint templates, through one API. This piece renders a document from a template in any Activepieces flow and hands the file to the next step. It also fills, redacts, splits and compresses the PDFs you already have, and a finished render or batch can start a flow.
 
 ## Install
 

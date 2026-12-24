@@ -1,8 +1,9 @@
 # Formfeed
 
-The .NET SDK for the [Formfeed](https://formfeed.dev/?utm_source=nuget) API:
-PDFs and images from templates, HTML, URLs or Markdown, and tools for existing PDFs. For .NET 10
-and every platform of .NET Standard 2.0 (.NET 8 and 9, .NET Framework 4.6.2 and newer).
+Create PDFs and images from .NET with the [Formfeed](https://formfeed.dev/?utm_source=nuget) API:
+from your templates, HTML, a web page or Markdown. It also fills Word and PowerPoint templates, and
+merges, splits, compresses and redacts the PDFs you already have. It runs on .NET 10 and every
+platform of .NET Standard 2.0 (.NET 8 and 9, .NET Framework 4.6.2 and newer).
 
 ```bash
 dotnet add package Formfeed

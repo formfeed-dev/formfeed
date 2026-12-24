@@ -1,9 +1,10 @@
 # Formfeed for Java
 
-The Java SDK for the [Formfeed](https://formfeed.dev/?utm_source=maven-central)
-API: PDFs and images from templates, HTML, URLs or Markdown, and tools for existing PDFs. Java 11 or
-newer; it sends with the JDK's own `java.net.http.HttpClient` and needs Jackson databind 2.x, which a
-Spring application has already.
+Create PDFs and images from Java with the [Formfeed](https://formfeed.dev/?utm_source=maven-central)
+API: from your templates, HTML, a web page or Markdown. It also fills Word and PowerPoint templates,
+and merges, splits, compresses and redacts the PDFs you already have. Java 11 or newer. It sends
+with the JDK's own `java.net.http.HttpClient` and needs Jackson databind 2.x, which a Spring
+application already has.
 
 Maven:
 

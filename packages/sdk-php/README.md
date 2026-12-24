@@ -1,7 +1,9 @@
 # formfeed/sdk
 
-The PHP SDK for the [Formfeed](https://formfeed.dev/?utm_source=packagist&utm_content=php) API: PDFs
-and images from templates, HTML, URLs or Markdown, and tools for existing PDFs. PHP 8.3 or newer.
+Create PDFs and images from PHP with the
+[Formfeed](https://formfeed.dev/?utm_source=packagist&utm_content=php) API: from your templates,
+HTML, a web page or Markdown. It also fills Word and PowerPoint templates, and merges, splits,
+compresses and redacts the PDFs you already have. PHP 8.3 or newer.
 
 ```bash
 composer require formfeed/sdk guzzlehttp/guzzle

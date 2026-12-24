@@ -1,8 +1,9 @@
 # formfeed-go
 
-The Go SDK for the [Formfeed](https://formfeed.dev/?utm_source=pkg-go-dev) API:
-PDFs and images from templates, HTML, URLs or Markdown, and tools for existing PDFs. Go 1.26 or
-newer, and nothing but the standard library.
+Create PDFs and images from Go with the [Formfeed](https://formfeed.dev/?utm_source=pkg-go-dev) API:
+from your templates, HTML, a web page or Markdown. It also fills Word and PowerPoint templates, and
+merges, splits, compresses and redacts the PDFs you already have. Go 1.26 or newer, and nothing but
+the standard library.
 
 ```bash
 go get github.com/formfeed-dev/formfeed-go

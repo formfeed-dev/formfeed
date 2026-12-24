@@ -1,8 +1,9 @@
 # n8n-nodes-formfeed
 
-n8n community node for [Formfeed](https://formfeed.dev/?utm_source=npm&utm_content=n8n-node): render PDFs and images from templates,
-read template schemas, fill, redact, split, compress and draw the pages of PDFs you already have, and start
-workflows when a render or batch finishes.
+Create PDFs and images from your
+[Formfeed](https://formfeed.dev/?utm_source=npm&utm_content=n8n-node) templates in n8n workflows.
+This community node also fills, redacts, splits and compresses the PDFs you already have and turns
+their pages into images. A finished render or batch can start a workflow.
 
 ## Install
 

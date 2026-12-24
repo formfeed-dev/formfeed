@@ -1,8 +1,9 @@
 # formfeed
 
-The Ruby SDK for the [Formfeed](https://formfeed.dev/?utm_source=rubygems) API:
-PDFs and images from templates, HTML, URLs or Markdown, and tools for existing PDFs. Ruby 3.3 or
-newer, and nothing beyond Ruby's standard library.
+Create PDFs and images from Ruby with the [Formfeed](https://formfeed.dev/?utm_source=rubygems) API:
+from your templates, HTML, a web page or Markdown. It also fills Word and PowerPoint templates, and
+merges, splits, compresses and redacts the PDFs you already have. Ruby 3.3 or newer, and nothing
+beyond Ruby's standard library.
 
 ```bash
 bundle add formfeed

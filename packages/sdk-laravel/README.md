@@ -1,7 +1,9 @@
 # formfeed/laravel
 
-[Formfeed](https://formfeed.dev/?utm_source=packagist&utm_content=laravel) for Laravel: PDFs and
-images from templates, HTML, URLs or Markdown, and tools for existing PDFs. It wraps the PHP SDK,
+Create PDFs and images in your Laravel application with
+[Formfeed](https://formfeed.dev/?utm_source=packagist&utm_content=laravel): from your templates,
+HTML, a web page or Markdown. It also fills Word and PowerPoint templates, and merges, splits,
+compresses and redacts the PDFs you already have. The package wraps the PHP SDK,
 [`formfeed/sdk`](https://packagist.org/packages/formfeed/sdk), and adds what a Laravel application
 wants with it:
 

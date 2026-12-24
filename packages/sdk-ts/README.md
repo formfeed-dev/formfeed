@@ -1,8 +1,10 @@
 # @formfeed/sdk
 
-The TypeScript client for the [Formfeed](https://formfeed.dev/?utm_source=npm&utm_content=sdk) API: generate PDFs and images from
-templates, and fill Word and PowerPoint templates. It has no dependencies and uses only Web APIs (`fetch`, Web Crypto), so it runs in Node 22+,
-Deno, Bun, Cloudflare Workers and browsers.
+Create PDFs and images from TypeScript with the
+[Formfeed](https://formfeed.dev/?utm_source=npm&utm_content=sdk) API: from your templates, HTML, a
+web page or Markdown. It also fills Word and PowerPoint templates, and merges, splits, compresses
+and redacts the PDFs you already have. The client has no dependencies and uses only Web APIs
+(`fetch`, Web Crypto), so it runs in Node 22+, Deno, Bun, Cloudflare Workers and browsers.
 
 - Retries `429` and `503` with the server's `Retry-After`.
 - Sends an `Idempotency-Key` with every render, so a retried request never renders twice.

@@ -1,9 +1,10 @@
 # @formfeed/engine
 
-The template engine behind [Formfeed](https://formfeed.dev/?utm_source=npm&utm_content=engine): Jinja2, Liquid and Handlebars templates
-with one set of helpers, compiled and rendered to a complete HTML document. The same package runs
-the web editor's preview, the `formfeed` CLI and Formfeed's render servers, so what it produces
-locally is what the API renders. It works in browsers and Node 22+ and uses no Node-only APIs.
+The template engine behind [Formfeed](https://formfeed.dev/?utm_source=npm&utm_content=engine). It
+compiles Jinja2, Liquid and Handlebars templates, with one set of helpers, into a complete HTML
+document. The editor's preview, the `formfeed` CLI and Formfeed's render servers all run it, so the
+HTML you get locally is the HTML the API renders. It works in browsers and Node 22+ and uses no
+Node-only APIs.
 
 Most projects need the [CLI](https://www.npmjs.com/package/formfeed) and
 [`@formfeed/testing`](https://www.npmjs.com/package/@formfeed/testing) rather than this package. Use

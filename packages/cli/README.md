@@ -1,7 +1,8 @@
 # formfeed
 
-The [Formfeed](https://formfeed.dev/?utm_source=npm&utm_content=cli) CLI: templates as files, offline validation and hot-reload preview with the same
-engine the API uses, true renders through the API, push and pull against a workspace.
+Work on your [Formfeed](https://formfeed.dev/?utm_source=npm&utm_content=cli) templates as files,
+with the Formfeed CLI. Preview them with hot reload and validate them offline, with the same engine
+the API uses. Render them through the API, and push or pull them to and from a workspace.
 
 ```bash
 npx formfeed init my-templates && cd my-templates

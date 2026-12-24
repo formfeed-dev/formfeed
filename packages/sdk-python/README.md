@@ -1,8 +1,10 @@
 # formfeed (Python)
 
-Client for the [Formfeed](https://formfeed.dev/?utm_source=pypi) API: template-based PDF and image
-generation. Sync and async, built on httpx, pydantic models, retries on 429 and 503 with the
-server's `Retry-After`, an `Idempotency-Key` on every render, typed errors and webhook verification.
+Create PDFs and images from Python with the [Formfeed](https://formfeed.dev/?utm_source=pypi) API:
+from your templates, HTML, a web page or Markdown. It also fills Word and PowerPoint templates, and
+merges, splits, compresses and redacts the PDFs you already have. Sync and async, on httpx and
+pydantic. It retries `429` and `503` after the server's `Retry-After`, sends an `Idempotency-Key`
+with every render, raises typed errors and verifies webhook signatures.
 
 ```bash
 pip install formfeed

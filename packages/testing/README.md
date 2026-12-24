@@ -1,9 +1,9 @@
 # @formfeed/testing
 
-Vitest and Jest matchers for [Formfeed](https://formfeed.dev/?utm_source=npm&utm_content=testing) HTML templates kept in your repository.
-The offline matchers render with the same engine the API uses, so they need no account. Word and
-PowerPoint templates are tested with `formfeed test`, which compares their filled XML with approved
-snapshots.
+Test your [Formfeed](https://formfeed.dev/?utm_source=npm&utm_content=testing) templates like code,
+with Vitest and Jest matchers for the HTML templates in your repository. The offline matchers render
+with the same engine the API uses, so they need no account. Word and PowerPoint templates are tested
+with `formfeed test`, which compares their filled XML with approved snapshots.
 
 ```bash
 npm install -D @formfeed/testing
@@ -32,12 +32,12 @@ test('two pages for forty lines', async () => {
 });
 ```
 
-| Matcher | Needs the API | Checks |
-|---|---|---|
-| `toRenderWithoutErrors(data)` | no | Compiles and renders without engine errors |
-| `toUseOnlyKnownVariables(data)` | no | Every variable the template reads exists in the data |
-| `toContainText(text, data)` | no | The rendered HTML contains the text |
-| `toHavePageCount(n, data)` | yes | Page count of the true render |
+| Matcher                         | Needs the API | Checks                                               |
+| ------------------------------- | ------------- | ---------------------------------------------------- |
+| `toRenderWithoutErrors(data)`   | no            | Compiles and renders without engine errors           |
+| `toUseOnlyKnownVariables(data)` | no            | Every variable the template reads exists in the data |
+| `toContainText(text, data)`     | no            | The rendered HTML contains the text                  |
+| `toHavePageCount(n, data)`      | yes           | Page count of the true render                        |
 
 API-backed matchers read `FORMFEED_API_KEY` (a test key is enough) and skip with a warning without
 one; set `FORMFEED_REQUIRE_API=1` in CI to make them fail instead. For another test runner, pass
